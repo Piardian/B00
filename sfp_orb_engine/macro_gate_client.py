@@ -9,7 +9,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional, Callable
 from pathlib import Path
 
-from .config import MACRO_GATE_FILE, SYMBOL_MAP_FILE, MACRO_GATE_MAX_AGE_SECONDS
+from datetime import datetime, timezone
+from .config import MACRO_GATE_FILE, SYMBOL_MAP_FILE, is_crypto, MACRO_GATE_MAX_AGE_SECONDS
 
 logger = logging.getLogger("Begonya00.MacroGate")
 
@@ -124,11 +125,19 @@ class MacroGateClient:
             }
 
         # 1. Sermaye Koruma Modu Kontrolü
-        if cap_pres:
+        # TradFi sistemik stres devre kesicisi (VIX / Banka / Kredi şoku):
+        # Geleneksel piyasalar (Forex, Altın, Endeksler) tamamen kilitlenir.
+        # Kripto varlıklar için: BTC/TradFi decoupling aktifse veya hafta sonu seansındaysa
+        # kripto TradFi stresinden bağımsız hareket eder (yarım riskle izin verilir).
+        is_crypto_sym = is_crypto(symbol)
+        btc_decoupled = bool(state.get("btc_decoupling_active", False))
+        is_weekend = datetime.now(timezone.utc).weekday() in [5, 6]
+
+        if cap_pres and not (is_crypto_sym and (btc_decoupled or is_weekend)):
             return {
                 "allowed": False,
                 "decision": "VETO_CAPITAL_PRESERVATION",
-                "reason": "Sermaye Koruma Modu (Stres Devre Kesicisi) aktif. Tüm işlemler engellendi.",
+                "reason": "Sermaye Koruma Modu (Stres Devre Kesicisi) aktif. Tüm geleneksel piyasa işlemleri engellendi.",
                 "gate_bias": gate_bias,
                 "regime": regime,
                 "risk_multiplier": 0.0,
@@ -136,14 +145,17 @@ class MacroGateClient:
 
         # 2. VETO / NO_TRADE / DEFENSIVE_HOLD Kontrolü
         if gate_bias in ["VETO", "CASH", "NO_TRADE", "DEFENSIVE_HOLD", "REDUCE_ONLY"]:
-            return {
-                "allowed": False,
-                "decision": "VETO_MACRO",
-                "reason": f"Makro kapı {norm_sym} için {gate_bias} savunma seviyesinde.",
-                "gate_bias": gate_bias,
-                "regime": regime,
-                "risk_multiplier": 0.0,
-            }
+            if is_crypto_sym and (btc_decoupled or is_weekend) and gate_bias == "DEFENSIVE_HOLD":
+                gate_bias = "NEUTRAL_RANGE"
+            else:
+                return {
+                    "allowed": False,
+                    "decision": "VETO_MACRO",
+                    "reason": f"Makro kapı {norm_sym} için {gate_bias} savunma seviyesinde.",
+                    "gate_bias": gate_bias,
+                    "regime": regime,
+                    "risk_multiplier": 0.0,
+                }
 
         effective_mult = (
             round(risk_mult * 0.50, 3)
