@@ -214,7 +214,9 @@ class MarketDataProvider:
             period = "5d"
         elif interval in ["15m", "15min"]:
             yf_interval = "15m"
-            period = "5d"
+            # Equities have only 26 regular-session M15 bars per day.
+            # Five days cannot satisfy the existing 200-bar readiness gate.
+            period = "1mo"
         else:
             yf_interval = "1h"
             period = "1y"

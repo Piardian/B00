@@ -2,6 +2,12 @@
 🌺 Begonya 00 - Motor Calistirici (CLI Entrypoint)
 """
 
+if __name__ == "__main__" and ("--live" in __import__("sys").argv):
+    import runpy as _singleton_runpy
+    from pathlib import Path as _SingletonPath
+    _singleton_guard = _singleton_runpy.run_path(str(_SingletonPath(__file__).with_name("deployment_singleton.py")))
+    _singleton_guard["acquire"](__file__)
+
 import argparse
 import sys
 import pandas as pd

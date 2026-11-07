@@ -6,6 +6,12 @@ Tetikleme Mantığı:
    açıklandıktan 3 dakika sonra (T + 180s) piyasa şoku sindirildiğinde 1 kez.
 """
 
+if __name__ == "__main__" and (True):
+    import runpy as _singleton_runpy
+    from pathlib import Path as _SingletonPath
+    _singleton_guard = _singleton_runpy.run_path(str(_SingletonPath(__file__).with_name("deployment_singleton.py")))
+    _singleton_guard["acquire"](__file__)
+
 import os
 import sys
 import time

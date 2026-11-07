@@ -470,10 +470,11 @@ class SFPDetector:
                                                      config.REQUIRE_STRUCTURAL_BREAKER, config.USE_IFVG_ENTRY)
                     if confirmation is None:
                         continue
+                    entry_m = "MIDPOINT" if config.USE_IFVG_ENTRY else config.ENTRY_MODEL
                     ce = calculate_ce_entry(direction=direction, peak_or_valley=extreme,
                         trigger_price=trigger, close_price=closes[i], fvg_range=confirmation["zone"],
-                        atr=atr, sl_buffer_atr=get_asset_sl_buffer(symbol), entry_model=ENTRY_MODEL,
-                        tp1_r=SFP_RR_TARGET_1, tp2_r=SFP_RR_TARGET_2)
+                        atr=atr, sl_buffer_atr=get_asset_sl_buffer(symbol), entry_model=entry_m,
+                        tp1_r=config.SFP_RR_TARGET_1, tp2_r=config.SFP_RR_TARGET_2)
                     if config.USE_IFVG_ENTRY and ce["entry_source"] != "FVG_50_CE":
                         continue
                     entry, sl = ce["entry_price"], ce["stop_loss"]
@@ -507,7 +508,7 @@ class SFPDetector:
         from . import config
         if config.REQUIRE_STRUCTURAL_BREAKER or config.USE_IFVG_ENTRY or config.REQUIRE_PRO_TREND_AAA:
             return self._detect_confirmed_sfp(df, symbol, htf_trend)
-        if len(df) < 25:
+        if len(df) < 25 or not all(c in df.columns for c in ["high", "low", "close", "datetime"]):
             return None
 
         pools_data = self.find_pivots_and_pools(df, k=3)

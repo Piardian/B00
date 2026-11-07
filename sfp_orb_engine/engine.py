@@ -160,6 +160,7 @@ class BegonyaEngine:
         scanning = is_market_open(symbol) and is_session_active_for_scan(symbol)
         observing = bool(self._observe("needs_capture", symbol))
         if not active and not scanning and not observing:
+            self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "SESSION_OR_MARKET_CLOSED"})
             return None
         if active or scanning or observing:
             micro = completed_bars(self.data_provider.fetch_candles(symbol, interval="1m", outputsize=1000), 1)
@@ -181,6 +182,7 @@ class BegonyaEngine:
                 return None
             max_micro_age = 300 if is_crypto(symbol) else 1800
             if (pd.Timestamp.now(tz="UTC") - micro.iloc[-1].datetime).total_seconds() > max_micro_age:
+                self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "STALE_MICRO", "last_bar": str(micro.iloc[-1].datetime)})
                 return None
         if not scanning:
             return None
@@ -189,10 +191,12 @@ class BegonyaEngine:
             return None
         news_check = self.news_guard.check_freeze(symbol)
         if news_check["is_frozen"]:
+            self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "NEWS_FREEZE"})
             return None
         df = completed_bars(self.data_provider.fetch_candles(symbol, interval=PRIMARY_TIMEFRAME, outputsize=300), 15)
         self._observe("archive_bars", symbol, "15m", df)
         if len(df) < 25:
+            self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "INSUFFICIENT_PRIMARY_BARS", "count": len(df)})
             return None
         last_bar_dict = df.iloc[-1].to_dict()
         hourly = self.data_provider.fetch_candles(symbol, interval="1h", outputsize=1000)
@@ -214,6 +218,7 @@ class BegonyaEngine:
                 now_utc = datetime.now(timezone.utc)
                 age_minutes = (now_utc - last_dt).total_seconds() / 60.0
                 if age_minutes > 45.0:
+                    self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "STALE_PRIMARY", "age_minutes": age_minutes})
                     logger.warning(f"⚠️ Bayat Veri Reddedildi: {symbol} son bar {age_minutes:.1f} dk eski ({last_dt}). Tarama atlandı.")
                     return None
         except Exception as e:
@@ -246,6 +251,7 @@ class BegonyaEngine:
                 self._process_candidate(df, orb_res)
                 return orb_res
 
+        self._log_telemetry("NO_SETUP", {"symbol": symbol, "last_bar": str(df.iloc[-1].datetime), "htf_trend": htf_trend})
         return None
 
     def _process_candidate(self, df, candidate: Dict[str, Any]):
@@ -375,6 +381,7 @@ class BegonyaEngine:
                     findings.append(res)
             except Exception as e:
                 logger.error(f"Sembol tarama hatası ({symbol}): {e}")
+                self._log_telemetry("SCAN_ERROR", {"symbol": symbol, "error": type(e).__name__, "detail": str(e)[:300]})
         return findings
 
     def run_loop(self):
@@ -429,6 +436,7 @@ class BegonyaEngine:
                     logger.error(f"Döngü hatası: {e}")
 
                 elapsed = time.time() - start_t
+                self._log_telemetry("SCAN_CYCLE_COMPLETED", {"pid": os.getpid(), "elapsed_seconds": round(elapsed, 2), "symbols": len(self.symbols)})
                 sleep_time = max(1.0, SCAN_INTERVAL_SECONDS - elapsed)
                 time.sleep(sleep_time)
         finally:

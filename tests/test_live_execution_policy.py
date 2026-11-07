@@ -43,8 +43,10 @@ def bar(minute=1, **changes):
     return data
 
 
-def test_signal_requires_actual_levels_and_confirmations():
+def test_signal_requires_actual_levels_and_confirmations(monkeypatch):
     assert validate_signal(signal()) is None
+    monkeypatch.setattr(config, "REQUIRE_STRUCTURAL_BREAKER", True)
+    monkeypatch.setattr(config, "USE_IFVG_ENTRY", True)
     for changes, reason in [
         # ({"htf_trend": "NEUTRAL"}, "HTF_TREND_REQUIRED"),  # Relaxed for A+ enabled mode
         ({"breaker_confirmed": False}, "BREAKER_REQUIRED"),
@@ -68,9 +70,14 @@ def test_macro_neutral_missing_and_corrupt_are_vetoed(tmp_path):
     assert not client.evaluate_gate("EUR/USD", "LONG")["allowed"]
     path.write_text("{broken")
     assert not client.evaluate_gate("EUR/USD", "LONG")["allowed"]
-    path.write_text('{"execution_bias_gates":{"EURUSD":"NEUTRAL_RANGE"}}')
-    assert not client.evaluate_gate("EUR/USD", "LONG")["allowed"]
     import json
+    path.write_text(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
+                               "execution_bias_gates":{"EURUSD":"VETO"}}))
+    assert not client.evaluate_gate("EUR/USD", "LONG")["allowed"]
+    path.write_text(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
+                               "execution_bias_gates":{"EURUSD":"NEUTRAL_RANGE"}}))
+    assert client.evaluate_gate("EUR/USD", "LONG")["allowed"]
+    assert client.evaluate_gate("EUR/USD", "LONG")["risk_multiplier"] == 0.50
     path.write_text(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
                                "execution_bias_gates":{"EURUSD":"LONG_ONLY"}}))
     assert client.evaluate_gate("EUR/USD", "LONG")["allowed"]
@@ -110,6 +117,7 @@ def test_slice_through_cannot_erase_a_filled_stop(tracker):
 
 
 def test_failed_reaction_exits_filled_position_and_pays_costs(tracker, monkeypatch):
+    monkeypatch.setattr(config, "REQUIRE_ENTRY_REACTION", True)
     import sfp_orb_engine.outcome_tracker as module
     monkeypatch.setattr(module, 'evaluate_entry_candle_reaction', lambda *a: False)
     tracker.check_trade_progress("EUR/USD", bar(close=99.8))
@@ -167,7 +175,8 @@ def test_pending_order_cancelled_when_daily_brake_activates(tracker):
     assert tracker.closed_trades[-1]["net_r"] == 0
 
 
-def test_engine_rejects_before_any_notification():
+def test_engine_rejects_before_any_notification(monkeypatch):
+    monkeypatch.setattr(config, "REQUIRE_STRUCTURAL_BREAKER", True)
     engine = BegonyaEngine.__new__(BegonyaEngine)
     engine._log_telemetry = Mock()
     engine.notifier = Mock()
@@ -192,6 +201,9 @@ def test_news_freeze_does_not_skip_open_trade_tracking():
 
 @pytest.mark.parametrize("direction", ["LONG", "SHORT"])
 def test_confirmed_setup_accepts_real_ifvg_and_rejects_missing_inversion(direction, monkeypatch):
+    monkeypatch.setattr(config, "REQUIRE_STRUCTURAL_BREAKER", True)
+    monkeypatch.setattr(config, "USE_IFVG_ENTRY", True)
+    monkeypatch.setattr(config, "REQUIRE_PRO_TREND_AAA", True)
     df = pd.DataFrame(dict(datetime=pd.date_range("2000-01-03", periods=40, freq="15min", tz="UTC"),
                            open=[100.] * 40, close=[100.] * 40, high=[100.5] * 40,
                            low=[99.5] * 40, volume=[100.] * 40))

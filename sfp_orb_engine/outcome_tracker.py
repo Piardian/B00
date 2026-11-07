@@ -104,6 +104,7 @@ class OutcomeTracker:
             "zone_low": float(signal.get("zone_low", min(entry, sl))),
             "zone_high": float(signal.get("zone_high", max(entry, sl))),
             "rr_ratio": abs(tp2-entry)/abs(entry-sl),
+            "is_limit": signal.get("is_limit", True),
             "status": "PENDING_LIMIT",  # "PENDING_LIMIT", "OPEN", "TP1_HIT", "TRAILING_ACTIVE", "CLOSED"
             "entry_candle_time": entry_candle_time,
             "opened_at": datetime.now(timezone.utc).isoformat(),
@@ -163,7 +164,7 @@ class OutcomeTracker:
                 others = [t for t in self.active_trades if t is not trade]
                 rejection = risk_rejection(self.closed_trades, others, symbol,
                     float(trade.get("risk_multiplier", 1.0)), event_time)
-                touched = low <= entry - spread if long else high >= entry + spread
+                touched = True if not trade.get("is_limit", True) else (low <= entry - spread if long else high >= entry + spread)
                 expired = event_time >= opened + timedelta(minutes=15 * config.LIMIT_EXPIRY_BARS)
                 deadline = trade.get('entry_deadline_utc')
                 session_expired = bool(deadline and event_time >= utc_time(deadline))
@@ -184,7 +185,7 @@ class OutcomeTracker:
                     trade["filled_at"] = event_time.isoformat()
                     trade["fill_bar_started_at"] = bar_time.isoformat()
                     trade["fill_time_precision"] = "ONE_MINUTE_BAR"
-                    trade["fill_model"] = "PASSIVE_LIMIT_PENETRATION_OHLC_CONSERVATIVE"
+                    trade["fill_model"] = "MARKET_CLOSE" if not trade.get("is_limit", True) else "PASSIVE_LIMIT_PENETRATION_OHLC_CONSERVATIVE"
                     zone_low = trade.get("zone_low", min(entry, sl))
                     zone_high = trade.get("zone_high", max(entry, sl))
                     stop_touched = low <= sl if long else high >= sl

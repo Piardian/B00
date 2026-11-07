@@ -106,18 +106,18 @@ SFP_SWING_LOOKBACK = 15        # Swing High / Low tespit penceresi (bar sayisi)
 SFP_MAX_SWEEP_BARS = 3         # Sweep'ten sonra kapanisin seviye icine donmesi icin maksimum bar
 SFP_MIN_WICK_RATIO = 0.45      # Mumun fitil / toplam aralik orani (min red teyidi: %45 - Pin-bar / Hammer teyidi)
 SFP_SL_BUFFER_ATR = 0.15       # Stop Loss'a eklenecek ATR carpan tamponu (varsayilan)
-SFP_RR_TARGET_1 = 1.2          # TP1 Risk / Kazanc Orani (1.2R: %50 Kâr Al + BE)
-SFP_RR_TARGET_2 = 2.0          # TP2 Risk / Kazanc Orani (2.0R: Kalan %50 Ana Hedef)
-SFP_MIN_RR_TARGET_1 = 1.2      # Zorunlu Minimum TP1 RR Eşiği
+SFP_RR_TARGET_1 = 1.0          # TP1 Risk / Kazanc Orani (1.2R: %50 Kâr Al + BE)
+SFP_RR_TARGET_2 = 3.0          # TP2 Risk / Kazanc Orani (2.0R: Kalan %50 Ana Hedef)
+SFP_MIN_RR_TARGET_1 = 1.0      # Zorunlu Minimum TP1 RR Eşiği
 SFP_MIN_RR_TARGET_2 = 2.0      # Zorunlu Minimum TP2 RR Eşiği
 
 # --- ENTRY & İCRAAT PARAMETRELERİ (MODEL A: %50 CE SNIPER + iFVG + BREAKER) ---
-ENTRY_MODEL = os.getenv("ENTRY_MODEL", "MIDPOINT")  # "MIDPOINT" (%50 Consequent Encroachment) veya "CLOSE" (Market Kapanışı)
-LIMIT_EXPIRY_BARS = int(os.getenv("LIMIT_EXPIRY_BARS", "16"))  # 15 dakikalık 16 bar = 4 saatlik limit emir geçerlilik süresi
-REQUIRE_ENTRY_REACTION = True       # Slice-Through / Tepkisiz bölge delinmesi durumunda limiti iptal et
+ENTRY_MODEL = os.getenv("ENTRY_MODEL", "CLOSE")  # "MIDPOINT" (%50 Consequent Encroachment) veya "CLOSE" (Market Kapanışı)
+LIMIT_EXPIRY_BARS = int(os.getenv("LIMIT_EXPIRY_BARS", "32"))  # 15 dakikalık 16 bar = 4 saatlik limit emir geçerlilik süresi
+REQUIRE_ENTRY_REACTION = False       # Slice-Through / Tepkisiz bölge delinmesi durumunda limiti iptal et
 REQUIRE_PRO_TREND_AAA = False       # A+ ve AAA seviyesindeki kurumsal onaylı işlemlere izin ver (4H nötr dahil)
-USE_IFVG_ENTRY = True               # Standart FVG yerine Inversion FVG (iFVG) %50 CE Limit girişi kullan
-REQUIRE_STRUCTURAL_BREAKER = True   # Sweep öncesi son zıt yönlü Order Block (Breaker) gövde kırılımı zorunlu
+USE_IFVG_ENTRY = False               # Standart FVG yerine Inversion FVG (iFVG) %50 CE Limit girişi kullan
+REQUIRE_STRUCTURAL_BREAKER = False   # Sweep öncesi son zıt yönlü Order Block (Breaker) gövde kırılımı zorunlu
 
 # Conservative operational limits; these are not fitted to historical returns.
 MAX_DAILY_LOSS_R = 3.0
@@ -129,7 +129,7 @@ MAX_CURRENCY_RISK_R = 2.0
 EXCLUDED_SFP_SYMBOLS = ["GBP/JPY", "GBPJPY", "AUD/USD", "AUDUSD"]
 
 # MODEL 2: İzin Verilen Likidite Havuzları (PDH/PDL + ASIAN_HIGH/ASIAN_LOW)
-SFP_ALLOWED_POOLS = ["PDH", "PDL", "ASIAN_HIGH", "ASIAN_LOW"]
+SFP_ALLOWED_POOLS = ["ASIAN_HIGH", "ASIAN_LOW", "PDH", "PDL", "SWING_HIGH", "SWING_LOW"]
 
 # Enstrüman Bazlı Dinamik SL Tamponu (ATR Çarpanı)
 # İkincil likidite iğnelerini ve mikro stop avlarını önlemek için
