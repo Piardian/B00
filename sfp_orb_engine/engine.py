@@ -407,7 +407,8 @@ class BegonyaEngine:
                 status="ONLINE",
                 details="🟢 <b>Begonya 00 Canlı Tarama Motoru Aktif Edildi.</b>\n"
                         f"🎯 <b>Evren:</b> <code>{len(self.symbols)} Enstrüman</code> ({PRIMARY_TIMEFRAME})\n"
-                        "🛡️ 4H trend, 15M iFVG/Breaker, 1M giriş tepkisi ve risk sınırları aktif."
+                        "⚡ <b>Model:</b> Klasik SFP + Hacim Anomalisi & Seans ORB\n"
+                        "🌊 <b>Likidite:</b> Tüm Swing High/Low, PDH/PDL ve Asya Uçları Aktif."
             )
         except Exception as e:
             logger.warning(f"Telegram ONLINE bildirimi hatası: {e}")
