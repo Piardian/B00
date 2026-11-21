@@ -80,8 +80,8 @@ class TelegramNotifier:
                 "━━━━━━━━━━━━━━━━━━━━",
                 "💰 <b>FİYAT SEVİYELERİ:</b>",
                 f"• <b>Entry:</b> <code>{entry}</code> | <b>SL:</b> <code>{sl}</code> ({risk_pips} p)",
-                f"• <b>Hedef 1 (TP1):</b> <code>{tp1}</code> ({tp1_note})",
-                f"• <b>Hedef 2 (TP2):</b> <code>{tp2}</code> ({tp2_note})",
+                f"• <b>Hedef 1 (TP1 - %50 + BE):</b> <code>{tp1}</code> ({tp1_note})",
+                f"• <b>Hedef 2 (TP2 - %30 + Trailing %20):</b> <code>{tp2}</code> ({tp2_note})",
             ])
 
         elif strategy == "ORB_SESSION_BREAKOUT" or "ORB" in strategy:
@@ -260,3 +260,18 @@ class TelegramNotifier:
         ]
         msg = "\n".join(lines)
         return self._send_text_fallback(msg)
+
+    def send_binance_update(self, title: str, details: str) -> bool:
+        """Binance canli icraat ve emir bildirimlerini Telegram'a iletir."""
+        if not self.is_configured():
+            return False
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lines = [
+            "⚡ <b>BEGONYA 00 | BINANCE İCRAAT RADARI</b>",
+            "━━━━━━━━━━━━━━━━━━━━━━",
+            f"📌 <b>{title}</b>",
+            details,
+            "━━━━━━━━━━━━━━━━━━━━━━",
+            f"⏰ <i>{now_str} TRT</i>",
+        ]
+        return self._send_text_fallback("\n".join(lines))

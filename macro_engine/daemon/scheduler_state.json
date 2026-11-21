@@ -1,8 +1,11 @@
 {
-  "last_morning_briefing_date": "2026-10-23",
-  "last_london_session_date": "2026-10-23",
-  "last_ny_session_date": "2026-10-22",
-  "last_daily_close_date": "2026-10-22",
-  "last_cycle_timestamp": 1792744138.5228393,
-  "executed_news_events": []
+  "last_morning_briefing_date": "2026-11-21",
+  "last_london_session_date": "2026-11-21",
+  "last_ny_session_date": "2026-11-21",
+  "last_daily_close_date": "2026-11-20",
+  "last_cycle_timestamp": 1795266884.5927658,
+  "executed_news_events": [],
+  "last_morning_briefing_attempt_timestamp": 1795253432.6611488,
+  "last_morning_briefing_status": "DISABLED_NOT_SENT",
+  "last_morning_briefing_error": "ENABLE_MACRO_TELEGRAM_NOTIFICATIONS=false"
 }

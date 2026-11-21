@@ -255,7 +255,7 @@ def replay_month(month, symbols, data_root, gates, output, macro_client_factory=
         engine.news_guard = NewsGuard(news_file=news_file)
         engine.notifier = NullNotifier()
         engine.chart_renderer = SimpleNamespace(render_signal_chart=lambda *args, **kwargs: None)
-        engine.outcome_tracker = tracker_module.OutcomeTracker(notifier=engine.notifier)
+        engine.outcome_tracker = tracker_module.OutcomeTracker(notifier=engine.notifier, enable_binance_executor=False)
         if hasattr(engine.macro_client,'bind_engine'):
             engine.macro_client.bind_engine(engine)
         engine.signal_history = {}

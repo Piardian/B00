@@ -377,11 +377,11 @@ class MacroEventScheduler:
                         finally:
                             self._release_file_lock(close_lock)
 
-                # 5. Seans İçi Emniyet Tazelemesi (09:00 - 23:00 arası son analizden bu yana > 4 saat geçtiyse)
+                # 5. 7/24 4 Saatlik Emniyet Tazelemesi (Kripto 7/24 işlem gördüğü için gece dahil MACRO_GATE_MAX_AGE_SECONDS [5s] dolmadan tazelenir)
                 last_cycle = state.get("last_cycle_timestamp", 0.0)
-                if (now.hour >= 9 and now.hour < 23) and (time.time() - last_cycle > 4 * 3600):
-                    logger.info("🔔 [ZAMANLAYICI TETİKLENDİ] Seans İçi 4 Saatlik Emniyet Tazelemesi")
-                    self.run_cycle(trigger_source="Seans İçi 4 Saatlik Emniyet Tazelemesi")
+                if time.time() - last_cycle > 4 * 3600:
+                    logger.info("🔔 [ZAMANLAYICI TETİKLENDİ] 4 Saatlik Makro Kapı Emniyet Tazelemesi")
+                    self.run_cycle(trigger_source="4 Saatlik Makro Kapı Emniyet Tazelemesi")
                     state = self._load_state()
 
                 # 6. Yüksek Etkili Haber / Olay Tetikleyicileri (Kırmızı Bayrak)

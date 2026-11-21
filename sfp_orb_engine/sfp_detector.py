@@ -19,6 +19,8 @@ from .config import (
     SFP_ALLOWED_POOLS,
     round_price,
     ENTRY_MODEL,
+    CRYPTO_MIN_SL_PCT,
+    is_crypto,
     USE_IFVG_ENTRY,
     REQUIRE_STRUCTURAL_BREAKER,
 )
@@ -30,6 +32,7 @@ from .entry_mechanics import (
     detect_structural_breaker_short,
     detect_structural_breaker_long,
 )
+from .liquidity_pools import resolve_15m_tp2_liquidity_target
 
 
 class SFPDetector:
@@ -86,98 +89,24 @@ class SFPDetector:
         atr: float,
         pools_data: Dict[str, Any],
         curr_close: Optional[float] = None,
+        symbol: str = "ASSET",
+        df_15m: Optional[pd.DataFrame] = None,
     ) -> Dict[str, Any]:
         """
-        Fiyat hareketinin önündeki en yakın karşı likidite havuzunu (Opposing Pool) bularak
-        sabit RR yerine hedefleri yapısal/manyetik seviyelere kenetler.
-        Hedeflerin kesinlikle hem entry hem de o anki fiyatın (curr_close) önünde olduğunu garanti eder.
+        TP1'i daima sabit SFP_RR_TARGET_1 (1.0R) seviyesinde tutar;
+        TP2 hedefini ise islem alinan 15m zaman dilimindeki aktif alinmamis karsi likidite
+        havuzuna (EQH/EQL -> PDH/PDL/Asya -> aktif 15m Swing) kenetler; yoksa 3.0R fallback doner.
         """
-        default_tp1 = entry - (risk * SFP_RR_TARGET_1) if direction == "SHORT" else entry + (risk * SFP_RR_TARGET_1)
-        default_tp2 = entry - (risk * SFP_RR_TARGET_2) if direction == "SHORT" else entry + (risk * SFP_RR_TARGET_2)
-        default_rr = SFP_RR_TARGET_2
-        tp1_r = SFP_RR_TARGET_1
-
-        tp1 = default_tp1
-        tp2 = default_tp2
-        tp1_note = f"Standart {SFP_RR_TARGET_1}R"
-        tp2_note = f"Standart {default_rr}R"
-
-        opposing_candidates = []
-        if direction == "SHORT":
-            # Hedef aşağıda: Karşı dipler (PDL, Asya Dibi, Swing Lows)
-            # cand['price'] kesinlikle hem entry hem de o anki fiyatın altında olmalıdır!
-            opposing_cutoff = min(entry, curr_close) if curr_close is not None else entry
-            min_dist = atr * 0.15
-
-            if pools_data.get("pdl") and pools_data["pdl"]["price"] < opposing_cutoff - min_dist:
-                opposing_candidates.append(pools_data["pdl"])
-            if pools_data.get("asian_low") and pools_data["asian_low"]["price"] < opposing_cutoff - min_dist:
-                opposing_candidates.append(pools_data["asian_low"])
-            for sl in pools_data.get("swing_lows", []):
-                if sl["price"] < opposing_cutoff - min_dist:
-                    opposing_candidates.append(sl)
-
-            # En yakından en uzağa sırala (fiyat yüksekten düşüğe)
-            opposing_candidates.sort(key=lambda x: x["price"], reverse=True)
-
-            for cand in opposing_candidates:
-                p_dist = entry - cand["price"]
-                p_rr = p_dist / risk if risk > 0 else 0
-
-                # TP1 aralığı (Zorunlu Minimum 1.0R, max 1.9R): Dönüş olabilecek ilk likidite havuzunun hemen önüne koy
-                if 1.0 <= p_rr < 2.0 and tp1_note.startswith("Standart"):
-                    tp1 = cand["price"] + (atr * 0.05)
-                    tp1_r = round(p_rr, 2)
-                    tp1_note = f"Manyetik Likidite ({cand['pool_label']} {round(p_rr, 2)}R)"
-
-                # TP2 aralığı (Zorunlu Minimum 3.0R): 1:3R veya daha fazla likidite havuzunu ana hedef olarak al
-                elif p_rr - atr * 0.05 / risk >= SFP_MIN_RR_TARGET_2 and tp2_note.startswith("Standart"):
-                    tp2 = cand["price"] + (atr * 0.05)
-                    default_rr = round(p_rr, 2)
-                    tp2_note = f"Manyetik Likidite ({cand['pool_label']} {round(p_rr, 2)}R)"
-                    break
-
-        elif direction == "LONG":
-            # Hedef yukarıda: Karşı tepeler (PDH, Asya Zirvesi, Swing Highs)
-            opposing_cutoff = max(entry, curr_close) if curr_close is not None else entry
-            min_dist = atr * 0.15
-
-            if pools_data.get("pdh") and pools_data["pdh"]["price"] > opposing_cutoff + min_dist:
-                opposing_candidates.append(pools_data["pdh"])
-            if pools_data.get("asian_high") and pools_data["asian_high"]["price"] > opposing_cutoff + min_dist:
-                opposing_candidates.append(pools_data["asian_high"])
-            for sh in pools_data.get("swing_highs", []):
-                if sh["price"] > opposing_cutoff + min_dist:
-                    opposing_candidates.append(sh)
-
-            # En yakından en uzağa sırala (fiyat düşükten yükseğe)
-            opposing_candidates.sort(key=lambda x: x["price"])
-
-            for cand in opposing_candidates:
-                p_dist = cand["price"] - entry
-                p_rr = p_dist / risk if risk > 0 else 0
-
-                # TP1 aralığı (Zorunlu Minimum 1.0R, max 1.9R):
-                if 1.0 <= p_rr < 2.0 and tp1_note.startswith("Standart"):
-                    tp1 = cand["price"] - (atr * 0.05)
-                    tp1_r = round(p_rr, 2)
-                    tp1_note = f"Manyetik Likidite ({cand['pool_label']} {round(p_rr, 2)}R)"
-
-                # TP2 aralığı (Zorunlu Minimum 3.0R): 1:3R veya daha fazla likidite havuzunu ana hedef olarak al
-                elif p_rr - atr * 0.05 / risk >= SFP_MIN_RR_TARGET_2 and tp2_note.startswith("Standart"):
-                    tp2 = cand["price"] - (atr * 0.05)
-                    default_rr = round(p_rr, 2)
-                    tp2_note = f"Manyetik Likidite ({cand['pool_label']} {round(p_rr, 2)}R)"
-                    break
-
-        return {
-            "tp1": tp1,
-            "tp2": tp2,
-            "tp1_r": tp1_r,
-            "rr_ratio": default_rr,
-            "tp1_note": tp1_note,
-            "tp2_note": tp2_note,
-        }
+        return resolve_15m_tp2_liquidity_target(
+            direction=direction,
+            entry=entry,
+            risk=risk,
+            atr=atr,
+            curr_close=curr_close,
+            symbol=symbol,
+            df_15m=df_15m,
+            pools_data=pools_data,
+        )
 
     def find_pivots_and_pools(self, df: pd.DataFrame, k: int = 3) -> Dict[str, Any]:
         """
@@ -471,25 +400,38 @@ class SFPDetector:
                     if confirmation is None:
                         continue
                     entry_m = "MIDPOINT" if config.USE_IFVG_ENTRY else config.ENTRY_MODEL
+                    crypto_min_sl = CRYPTO_MIN_SL_PCT if (is_crypto(symbol) and str(entry_m).upper() == "CLOSE") else 0.0
                     ce = calculate_ce_entry(direction=direction, peak_or_valley=extreme,
                         trigger_price=trigger, close_price=closes[i], fvg_range=confirmation["zone"],
                         atr=atr, sl_buffer_atr=get_asset_sl_buffer(symbol), entry_model=entry_m,
-                        tp1_r=config.SFP_RR_TARGET_1, tp2_r=config.SFP_RR_TARGET_2)
+                        tp1_r=config.SFP_RR_TARGET_1, tp2_r=config.SFP_RR_TARGET_2,
+                        min_sl_pct=crypto_min_sl)
                     if config.USE_IFVG_ENTRY and ce["entry_source"] != "FVG_50_CE":
                         continue
                     entry, sl = ce["entry_price"], ce["stop_loss"]
                     risk = abs(entry - sl)
-                    sign = 1 if long else -1
+                    tps = self._find_magnetic_targets(
+                        direction,
+                        entry,
+                        risk,
+                        atr,
+                        pools_data=pools,
+                        curr_close=float(closes[i]),
+                        symbol=symbol,
+                        df_15m=df.iloc[:i + 1],
+                    )
                     return {
                         "strategy": "SFP_IFVG_BREAKER", "setup_type": "CONFIRMED_SFP",
                         "symbol": symbol, "direction": direction, "grade": ("AAA" if expected else "A+"),
                         "timeframe": "15m", "datetime": df.iloc[i].datetime,
                         "htf_trend": htf_trend, "trend_alignment": "PRO_TREND" if expected else "NEUTRAL",
                         "entry": entry, "stop_loss": sl, "risk_pips": risk,
-                        "tp1": entry + sign * risk * SFP_RR_TARGET_1,
-                        "tp2": entry + sign * risk * SFP_RR_TARGET_2,
-                        "tp1_r": SFP_RR_TARGET_1, "rr_ratio": SFP_RR_TARGET_2,
-                        "tp1_note": f"Standart {SFP_RR_TARGET_1}R", "tp2_note": f"Standart {SFP_RR_TARGET_2}R",
+                        "tp1": tps["tp1"],
+                        "tp2": tps["tp2"],
+                        "tp1_r": tps["tp1_r"], "rr_ratio": tps["rr_ratio"],
+                        "tp1_note": tps["tp1_note"], "tp2_note": tps["tp2_note"],
+                        "tp2_source": tps["tp2_source"], "tp2_pool_type": tps["tp2_pool_type"],
+                        "tp2_pool_price": tps["tp2_pool_price"], "tp2_timeframe": tps["tp2_timeframe"],
                         "entry_model": ce["entry_model"], "entry_source": ce["entry_source"],
                         "is_limit": ce["is_limit"], "zone_low": ce["zone_low"], "zone_high": ce["zone_high"],
                         "breaker_confirmed": confirmation["breaker_confirmed"],
@@ -522,6 +464,9 @@ class SFPDetector:
         atr = self._calculate_atr(df, period=14)
         trend_info = self._detect_trend(df)
         market_trend = trend_info["trend"]
+        htf_upper = str(htf_trend or "UNKNOWN").upper()
+        # Gerçek 4H ana trendi (BULLISH/BEARISH) biliniyorsa 15m gürültüsü yerine 4H yönünü esas al
+        effective_trend = htf_upper if htf_upper in {"BULLISH", "BEARISH"} else market_trend
         sl_buffer = get_asset_sl_buffer(symbol)
         smc_range = self._calculate_smc_dealing_range(pools_data, df)
         equilibrium = smc_range["equilibrium"]
@@ -602,8 +547,8 @@ class SFPDetector:
             if target["pool_type"] == "SWING_HIGH" and not (vol_info["is_anomaly"] or fvg_conf["has_confluence"]):
                 continue
 
-            # Geliştirme 1: Katı HTF Pro-Trend Kuralı (Güçlü Boğa Trendinde Tepe Short VETO)
-            if trend_info.get("htf_bull", False):
+            # Geliştirme 1: Katı HTF Pro-Trend Kuralı (4H veya yapısal Güçlü Boğa Trendinde Tepe Short VETO)
+            if trend_info.get("htf_bull", False) or htf_upper == "BULLISH":
                 continue
 
             # Geliştirme 4: Gerçek Yapısal Swing-Tabanlı MSS Teyidi (Sweep öncesi son 5-6 barın salınım dibi)
@@ -621,7 +566,7 @@ class SFPDetector:
                     if not (vol_info.get("tier") == "TIER_3_ULTRA" or vol_info.get("absorption_type") == "BEARISH_ABSORPTION"):
                         continue
 
-                trend_alignment = "PRO_TREND" if market_trend == "BEARISH" else ("COUNTER_TREND" if market_trend == "BULLISH" else "NEUTRAL")
+                trend_alignment = "PRO_TREND" if effective_trend == "BEARISH" else ("COUNTER_TREND" if effective_trend == "BULLISH" else "NEUTRAL")
 
                 fvg_tuple = (fvg_conf["fvg"]["top"], fvg_conf["fvg"]["bottom"]) if (fvg_conf.get("has_confluence") and fvg_conf.get("fvg")) else None
                 if USE_IFVG_ENTRY:
@@ -640,12 +585,13 @@ class SFPDetector:
                     entry_model=ENTRY_MODEL,
                     tp1_r=SFP_RR_TARGET_1,
                     tp2_r=SFP_RR_TARGET_2,
+                    min_sl_pct=(CRYPTO_MIN_SL_PCT if (is_crypto(symbol) and str(ENTRY_MODEL).upper() == "CLOSE") else 0.0),
                 )
                 entry = ce_calc["entry_price"]
                 stop_loss = ce_calc["stop_loss"]
                 risk = ce_calc["risk_distance"]
 
-                magnetic_tps = self._find_magnetic_targets("SHORT", entry, risk, atr, pools_data, curr_close=curr_close)
+                magnetic_tps = self._find_magnetic_targets("SHORT", entry, risk, atr, pools_data, curr_close=curr_close, symbol=symbol, df_15m=df)
                 tp1 = magnetic_tps["tp1"]
                 tp2 = magnetic_tps["tp2"]
                 rr_ratio = magnetic_tps["rr_ratio"]
@@ -688,6 +634,7 @@ class SFPDetector:
                     "symbol": symbol,
                     "timeframe": "15m (15 Dakikalık)",
                     "grade": grade,
+                    "htf_trend": htf_upper,
                     "trend_alignment": trend_alignment,
                     "market_trend": market_trend,
                     "smc_zone": "PREMIUM",
@@ -709,6 +656,10 @@ class SFPDetector:
                     "rr_ratio": rr_ratio,
                     "tp1_note": magnetic_tps["tp1_note"],
                     "tp2_note": magnetic_tps["tp2_note"],
+                    "tp2_source": magnetic_tps.get("tp2_source"),
+                    "tp2_pool_type": magnetic_tps.get("tp2_pool_type"),
+                    "tp2_pool_price": magnetic_tps.get("tp2_pool_price"),
+                    "tp2_timeframe": magnetic_tps.get("tp2_timeframe", "15m"),
                     "sl_buffer_atr": round(sl_buffer, 2),
                     "swept_level": round_price(target_price),
                     "swept_level_time": target.get("datetime", curr_time),
@@ -753,8 +704,8 @@ class SFPDetector:
             if target["pool_type"] == "SWING_LOW" and not (vol_info["is_anomaly"] or fvg_conf["has_confluence"]):
                 continue
 
-            # Geliştirme 1: Katı HTF Pro-Trend Kuralı (Güçlü Ayı Trendinde Dip Long VETO)
-            if trend_info.get("htf_bear", False):
+            # Geliştirme 1: Katı HTF Pro-Trend Kuralı (4H veya yapısal Güçlü Ayı Trendinde Dip Long VETO)
+            if trend_info.get("htf_bear", False) or htf_upper == "BEARISH":
                 continue
 
             # Geliştirme 4: Gerçek Yapısal Swing-Tabanlı MSS Teyidi (Sweep öncesi son 5-6 barın salınım tepesi)
@@ -771,7 +722,7 @@ class SFPDetector:
                     if not (vol_info.get("tier") == "TIER_3_ULTRA" or vol_info.get("absorption_type") == "BULLISH_ABSORPTION"):
                         continue
 
-                trend_alignment = "PRO_TREND" if market_trend == "BULLISH" else ("COUNTER_TREND" if market_trend == "BEARISH" else "NEUTRAL")
+                trend_alignment = "PRO_TREND" if effective_trend == "BULLISH" else ("COUNTER_TREND" if effective_trend == "BEARISH" else "NEUTRAL")
 
                 fvg_tuple = (fvg_conf["fvg"]["bottom"], fvg_conf["fvg"]["top"]) if (fvg_conf.get("has_confluence") and fvg_conf.get("fvg")) else None
                 if USE_IFVG_ENTRY:
@@ -790,12 +741,13 @@ class SFPDetector:
                     entry_model=ENTRY_MODEL,
                     tp1_r=SFP_RR_TARGET_1,
                     tp2_r=SFP_RR_TARGET_2,
+                    min_sl_pct=(CRYPTO_MIN_SL_PCT if (is_crypto(symbol) and str(ENTRY_MODEL).upper() == "CLOSE") else 0.0),
                 )
                 entry = ce_calc["entry_price"]
                 stop_loss = ce_calc["stop_loss"]
                 risk = ce_calc["risk_distance"]
 
-                magnetic_tps = self._find_magnetic_targets("LONG", entry, risk, atr, pools_data, curr_close=curr_close)
+                magnetic_tps = self._find_magnetic_targets("LONG", entry, risk, atr, pools_data, curr_close=curr_close, symbol=symbol, df_15m=df)
                 tp1 = magnetic_tps["tp1"]
                 tp2 = magnetic_tps["tp2"]
                 rr_ratio = magnetic_tps["rr_ratio"]
@@ -838,6 +790,7 @@ class SFPDetector:
                     "symbol": symbol,
                     "timeframe": "15m (15 Dakikalık)",
                     "grade": grade,
+                    "htf_trend": htf_upper,
                     "trend_alignment": trend_alignment,
                     "market_trend": market_trend,
                     "smc_zone": "DISCOUNT",
@@ -859,6 +812,10 @@ class SFPDetector:
                     "rr_ratio": rr_ratio,
                     "tp1_note": magnetic_tps["tp1_note"],
                     "tp2_note": magnetic_tps["tp2_note"],
+                    "tp2_source": magnetic_tps.get("tp2_source"),
+                    "tp2_pool_type": magnetic_tps.get("tp2_pool_type"),
+                    "tp2_pool_price": magnetic_tps.get("tp2_pool_price"),
+                    "tp2_timeframe": magnetic_tps.get("tp2_timeframe", "15m"),
                     "sl_buffer_atr": round(sl_buffer, 2),
                     "swept_level": round_price(target_price),
                     "swept_level_time": target.get("datetime", curr_time),

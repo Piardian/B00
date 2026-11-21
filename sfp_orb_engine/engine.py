@@ -9,6 +9,7 @@ import logging
 import signal
 import sys
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
@@ -150,7 +151,7 @@ class BegonyaEngine:
         except Exception:
             pass
 
-    def scan_symbol(self, symbol: str) -> Optional[Dict[str, Any]]:
+    def scan_symbol(self, symbol: str, prefetched: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """
         Tek bir sembol icin barlari ceker, haber kontrolu yapar, SFP & ORB tarar
         ve acik islemlerin kâr/zarar takibini gerceklestirir.
@@ -163,7 +164,13 @@ class BegonyaEngine:
             self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "SESSION_OR_MARKET_CLOSED"})
             return None
         if active or scanning or observing:
-            micro = completed_bars(self.data_provider.fetch_candles(symbol, interval="1m", outputsize=1000), 1)
+            micro_limit = 1000 if (active or observing) else 120
+            raw_micro = (
+                prefetched["micro"]
+                if (prefetched is not None and "micro" in prefetched)
+                else self.data_provider.fetch_candles(symbol, interval="1m", outputsize=micro_limit)
+            )
+            micro = completed_bars(raw_micro, 1)
             self._observe("archive_bars", symbol, "1m", micro)
             if micro.empty:
                 self._log_telemetry("TRACKING_DATA_UNAVAILABLE", {"symbol": symbol})
@@ -173,8 +180,32 @@ class BegonyaEngine:
                 cursors = [utc_time(t.get("last_processed_bar") or t["opened_at"],
                                     legacy_local=not bool(t.get("last_processed_bar"))) for t in trades]
                 replay = micro[micro.datetime >= min(cursors)]
+                df_15m_active = None
+                if any(
+                    t.get("trailing_mode") == "POST_TP2_RUNNER"
+                    and t.get("status") in ("TP1_HIT", "TRAILING_ACTIVE")
+                    for t in trades
+                ):
+                    try:
+                        raw_15m = (
+                            prefetched["df"]
+                            if (prefetched is not None and "df" in prefetched)
+                            else self.data_provider.fetch_candles(symbol, interval=PRIMARY_TIMEFRAME, outputsize=120)
+                        )
+                        cand_15m = completed_bars(raw_15m, 15) if raw_15m is not None else None
+                        if cand_15m is not None and not cand_15m.empty:
+                            df_15m_active = cand_15m
+                    except Exception:
+                        df_15m_active = None
                 for bar in replay.to_dict(orient="records"):
-                    self.outcome_tracker.check_trade_progress(symbol, bar)
+                    if df_15m_active is not None:
+                        ev_ts = pd.Timestamp(utc_time(bar["datetime"])) + pd.Timedelta(minutes=1)
+                        closed_15m = df_15m_active[
+                            pd.to_datetime(df_15m_active["datetime"], utc=True) + pd.Timedelta(minutes=15) <= ev_ts
+                        ]
+                        self.outcome_tracker.check_trade_progress(symbol, bar, df_15m=closed_15m)
+                    else:
+                        self.outcome_tracker.check_trade_progress(symbol, bar)
                     self._observe("archive_trades", trades)
                     if any(t.get("tracking_gap_at") for t in trades) or not self.outcome_tracker.has_active_trade(symbol):
                         break
@@ -193,13 +224,22 @@ class BegonyaEngine:
         if news_check["is_frozen"]:
             self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "NEWS_FREEZE"})
             return None
-        df = completed_bars(self.data_provider.fetch_candles(symbol, interval=PRIMARY_TIMEFRAME, outputsize=300), 15)
+        raw_df = (
+            prefetched["df"]
+            if (prefetched is not None and "df" in prefetched)
+            else self.data_provider.fetch_candles(symbol, interval=PRIMARY_TIMEFRAME, outputsize=300)
+        )
+        df = completed_bars(raw_df, 15)
         self._observe("archive_bars", symbol, "15m", df)
         if len(df) < 25:
             self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "INSUFFICIENT_PRIMARY_BARS", "count": len(df)})
             return None
         last_bar_dict = df.iloc[-1].to_dict()
-        hourly = self.data_provider.fetch_candles(symbol, interval="1h", outputsize=1000)
+        hourly = (
+            prefetched["hourly"]
+            if (prefetched is not None and "hourly" in prefetched)
+            else self.data_provider.fetch_candles(symbol, interval="1h", outputsize=1000)
+        )
         self._observe("archive_bars", symbol, "1h", hourly)
         htf_trend = higher_timeframe_trend(hourly, df.iloc[-1].datetime + pd.Timedelta(minutes=15))
         if config.REQUIRE_PRO_TREND_AAA and htf_trend not in {"BULLISH", "BEARISH"}:
@@ -276,17 +316,38 @@ class BegonyaEngine:
                 self._log_telemetry('ORB_DAILY_ATTEMPT_LIMIT', {'symbol': symbol})
                 return
 
-        # 0. Mum Bayatlık Kontrolü (45 dakikadan eski tetikleyici mumlar elenir)
+        # 0. Mum Bayatlık Kontrolü:
+        # 15m candle_dt bar AÇILIŞ zamanıdır (ör. 14:15 barı 14:30'da kapanır).
+        # Kapanışta MARKET emir atan sinyaller kapasite/kuyruk yüzünden 5 dk'dan fazla gecikirse
+        # fiyat TP'ye doğru kaçmış olacağından bayat kovalamayı önlemek için elenir (LIMIT/ORB için 45 dk).
         candle_dt = candidate.get("candle_time") or candidate.get("datetime")
         if candle_dt:
             try:
                 c_time = pd.to_datetime(candle_dt)
                 if c_time.tzinfo is not None:
-                    c_time = c_time.tz_localize(None)
+                    c_time = c_time.tz_convert("UTC").tz_localize(None)
                 now_utc = datetime.utcnow()
                 age_minutes = (now_utc - c_time).total_seconds() / 60.0
-                if age_minutes > 45:
-                    logger.info(f"⏳ Bayat mum ({age_minutes:.1f} dk eski) sinyali elendi: {symbol} {strategy} {c_time}")
+                is_limit_order = bool(candidate.get("is_limit", True))
+                max_age_min = (
+                    float(getattr(config, "LIMIT_SIGNAL_MAX_AGE_MINUTES", 45.0))
+                    if is_limit_order
+                    else float(getattr(config, "MARKET_SIGNAL_MAX_AGE_MINUTES", 20.0))
+                )
+                if age_minutes > max_age_min:
+                    logger.info(
+                        f"⏳ Bayat {'LIMIT' if is_limit_order else 'MARKET'} mum "
+                        f"({age_minutes:.1f} dk > {max_age_min:.0f} dk) sinyali elendi: {symbol} {strategy} {c_time}"
+                    )
+                    self._log_telemetry("STALE_SIGNAL_DROPPED", {
+                        "symbol": symbol,
+                        "strategy": strategy,
+                        "direction": direction,
+                        "is_limit": is_limit_order,
+                        "age_minutes": round(age_minutes, 2),
+                        "max_age_minutes": max_age_min,
+                        "candle_time": str(candle_dt),
+                    })
                     return
             except Exception:
                 pass
@@ -330,16 +391,28 @@ class BegonyaEngine:
             self._log_telemetry("MACRO_VETO", {"signal": candidate, "macro_eval": macro_eval})
             return
 
+        live_bin = bool(
+            getattr(self.outcome_tracker, "binance_executor", None)
+            and getattr(self.outcome_tracker.binance_executor, "live_trading", False)
+        )
         rejection = risk_rejection(self.outcome_tracker.closed_trades, self.outcome_tracker.active_trades,
-                                   symbol, float(macro_eval["risk_multiplier"]))
+                                   symbol, float(macro_eval["risk_multiplier"]), direction=direction,
+                                   live_binance=live_bin)
         if rejection:
             self._log_telemetry("RISK_LIMIT_REJECTED", {"symbol": symbol, "reason": rejection})
             return
 
         logger.info(f"✅ Makro Kapı Onayı Alındı: {symbol} | Risk Çarpanı: {macro_eval['risk_multiplier']}x")
 
-        # 4. Yüksek Görünürlüklü İki Grafik Üretimi (15m Yapısal Görünüm + 1m Mikro İcra)
-        # Hem 15m hem de 1m çizimleri Telegram'a swipeable albüm olarak tek mesajda iletilir!
+        # 4. Canlı İşlem Takipçisine & Borsaya ÖNCE Kaydet (Borsa reddederse sahte sinyal kartı atılmaz!)
+        opened = self.outcome_tracker.register_trade(candidate, macro_eval)
+        self._observe("archive_trades", self.outcome_tracker.active_trades)
+        if opened is False:
+            self._record_signal_in_history(symbol, strategy, direction, candidate)
+            self._log_telemetry("BINANCE_ORDER_REJECTED", {"signal": candidate, "macro_eval": macro_eval})
+            return
+
+        # 5. Yüksek Görünürlüklü İki Grafik Üretimi (15m Yapısal Görünüm + 1m Mikro İcra)
         candidate_15m = dict(candidate)
         candidate_15m["render_tf"] = "15m (Yapısal Görünüm)"
         chart_15m_path = self.chart_renderer.render_signal_chart(df, candidate_15m, tag="15m")
@@ -351,14 +424,10 @@ class BegonyaEngine:
             candidate_1m["render_tf"] = "1m (Mikro İcra)"
             chart_1m_path = self.chart_renderer.render_signal_chart(df_1m, candidate_1m, tag="1m")
 
-        # 5. Telegram Bildirimi Gönderimi (15m + 1m Çift Grafik Albümü)
+        # 6. Telegram Bildirimi Gönderimi (15m + 1m Çift Grafik Albümü)
         notified = self.notifier.send_notification(
             candidate, macro_eval, chart_path=chart_15m_path, chart_1m_path=chart_1m_path
         )
-
-        # 6. Canlı İşlem Takipçisine (Outcome Tracker) Kaydet
-        self.outcome_tracker.register_trade(candidate, macro_eval)
-        self._observe("archive_trades", self.outcome_tracker.active_trades)
 
         # 7. Geçmişe Kaydetme ve Telemetri
         self._record_signal_in_history(symbol, strategy, direction, candidate)
@@ -370,13 +439,64 @@ class BegonyaEngine:
             "chart_1m_path": str(chart_1m_path) if chart_1m_path else None,
         })
 
+    def _prefetch_symbol_frames(
+        self, symbol: str, micro_limit: int, need_higher_tfs: bool
+    ) -> Dict[str, Any]:
+        bundle: Dict[str, Any] = {}
+        try:
+            bundle["micro"] = self.data_provider.fetch_candles(symbol, interval="1m", outputsize=micro_limit)
+            if need_higher_tfs and bundle["micro"] is not None:
+                bundle["df"] = self.data_provider.fetch_candles(symbol, interval=PRIMARY_TIMEFRAME, outputsize=300)
+                bundle["hourly"] = self.data_provider.fetch_candles(symbol, interval="1h", outputsize=1000)
+        except Exception as exc:
+            logger.debug(f"On-cekme atlandi ({symbol}): {exc}")
+        return bundle
+
     def scan_universe(self) -> List[Dict[str, Any]]:
         """Aktif tüm evreni bir kere tarar."""
         self._observe("archive_macro", config.MACRO_GATE_FILE)
+        try:
+            reconciled = self.outcome_tracker.reconcile_with_binance()
+            if reconciled:
+                self._log_telemetry("BINANCE_RECONCILE", {"events": reconciled})
+        except Exception as e:
+            logger.error(f"Binance pozisyon esitleme hatasi: {e}")
+            self._log_telemetry("BINANCE_RECONCILE_ERROR", {"error": type(e).__name__, "detail": str(e)[:300]})
+
+        ordered_symbols = list(dict.fromkeys(self.symbols + [t["symbol"] for t in self.outcome_tracker.active_trades]))
+        excluded_set = {ex.replace("/", "").replace("-", "").upper() for ex in EXCLUDED_SFP_SYMBOLS}
+        prefetch_jobs: List[tuple] = []
+        for sym in ordered_symbols:
+            active = self.outcome_tracker.has_active_trade(sym)
+            scanning = is_market_open(sym) and is_session_active_for_scan(sym)
+            observing = bool(self._observe("needs_capture", sym))
+            if not active and not scanning and not observing:
+                continue
+            clean_sym = sym.replace("/", "").replace("-", "").upper()
+            frozen = bool(scanning and (not active) and self.news_guard.check_freeze(sym).get("is_frozen"))
+            need_higher = bool(scanning and (not active) and (clean_sym not in excluded_set) and (not frozen))
+            micro_limit = 1000 if (active or observing) else 120
+            prefetch_jobs.append((sym, micro_limit, need_higher))
+
+        prefetched_map: Dict[str, Dict[str, Any]] = {}
+        if len(prefetch_jobs) > 1 and getattr(self, "data_provider", None) is not None:
+            with ThreadPoolExecutor(max_workers=min(12, len(prefetch_jobs))) as pool:
+                future_map = {
+                    sym: pool.submit(self._prefetch_symbol_frames, sym, mlim, need_hi)
+                    for sym, mlim, need_hi in prefetch_jobs
+                }
+                for sym, fut in future_map.items():
+                    try:
+                        res_bundle = fut.result()
+                        if res_bundle:
+                            prefetched_map[sym] = res_bundle
+                    except Exception:
+                        pass
+
         findings = []
-        for symbol in dict.fromkeys(self.symbols + [t["symbol"] for t in self.outcome_tracker.active_trades]):
+        for symbol in ordered_symbols:
             try:
-                res = self.scan_symbol(symbol)
+                res = self.scan_symbol(symbol, prefetched=prefetched_map.get(symbol))
                 if res:
                     findings.append(res)
             except Exception as e:
@@ -394,6 +514,7 @@ class BegonyaEngine:
 
         self._log_telemetry("EXECUTION_POLICY_ACTIVE", {
             "version": config.EXECUTION_POLICY_VERSION, "pid": os.getpid(),
+            "daily_risk_brakes_enabled": config.ENABLE_DAILY_RISK_BRAKES,
             "daily_loss_limit_r": config.MAX_DAILY_LOSS_R,
             "consecutive_stop_limit": config.MAX_CONSECUTIVE_STOPS,
             "open_risk_limit_r": config.MAX_OPEN_RISK_R,

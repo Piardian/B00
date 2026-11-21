@@ -73,6 +73,127 @@
       "currency": "USD",
       "impact": "CRITICAL",
       "affects_all_symbols": true
+    },
+    {
+      "id": "US_PPI_2026_11_13",
+      "name": "ABD ÜFE (PPI) & Çekirdek ÜFE Raporu",
+      "event_time_utc": "2026-11-13T13:30:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_CORE_PCE_2026_11_25",
+      "name": "ABD Çekirdek PCE Fiyat Endeksi",
+      "event_time_utc": "2026-11-25T13:30:00Z",
+      "currency": "USD",
+      "impact": "HIGH",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_NFP_2026_12_04",
+      "name": "ABD Tarım Dışı İstihdam (NFP)",
+      "event_time_utc": "2026-12-04T13:30:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "FOMC_2026_12_09",
+      "name": "FOMC Faiz Kararı & Basın Toplantısı",
+      "event_time_utc": "2026-12-09T19:00:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 50
+    },
+    {
+      "id": "US_CPI_2026_12_10",
+      "name": "ABD TÜFE (CPI) Enflasyon Raporu",
+      "event_time_utc": "2026-12-10T13:30:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_PPI_2026_12_15",
+      "name": "ABD ÜFE (PPI) Raporu",
+      "event_time_utc": "2026-12-15T13:30:00Z",
+      "currency": "USD",
+      "impact": "HIGH",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "ECB_2026_12_17",
+      "name": "ECB Faiz Kararı & Basın Toplantısı",
+      "event_time_utc": "2026-12-17T13:15:00Z",
+      "currency": "EUR",
+      "impact": "HIGH",
+      "affects_all_symbols": false,
+      "affects_symbols": ["EURUSD", "EURGBP", "EURJPY"],
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 50
+    },
+    {
+      "id": "US_CORE_PCE_2026_12_23",
+      "name": "ABD Çekirdek PCE Fiyat Endeksi",
+      "event_time_utc": "2026-12-23T13:30:00Z",
+      "currency": "USD",
+      "impact": "HIGH",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_NFP_2027_01_08",
+      "name": "ABD Tarım Dışı İstihdam (NFP)",
+      "event_time_utc": "2027-01-08T13:30:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_CPI_2027_01_13",
+      "name": "ABD TÜFE (CPI) Enflasyon Raporu",
+      "event_time_utc": "2027-01-13T13:30:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "US_PPI_2027_01_14",
+      "name": "ABD ÜFE (PPI) Raporu",
+      "event_time_utc": "2027-01-14T13:30:00Z",
+      "currency": "USD",
+      "impact": "HIGH",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 15
+    },
+    {
+      "id": "FOMC_2027_01_27",
+      "name": "FOMC Faiz Kararı & Basın Toplantısı",
+      "event_time_utc": "2027-01-27T19:00:00Z",
+      "currency": "USD",
+      "impact": "CRITICAL",
+      "affects_all_symbols": true,
+      "freeze_minutes_before": 15,
+      "freeze_minutes_after": 50
     }
   ]
 }

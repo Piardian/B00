@@ -106,13 +106,21 @@ SFP_SWING_LOOKBACK = 15        # Swing High / Low tespit penceresi (bar sayisi)
 SFP_MAX_SWEEP_BARS = 3         # Sweep'ten sonra kapanisin seviye icine donmesi icin maksimum bar
 SFP_MIN_WICK_RATIO = 0.45      # Mumun fitil / toplam aralik orani (min red teyidi: %45 - Pin-bar / Hammer teyidi)
 SFP_SL_BUFFER_ATR = 0.15       # Stop Loss'a eklenecek ATR carpan tamponu (varsayilan)
-SFP_RR_TARGET_1 = 1.0          # TP1 Risk / Kazanc Orani (1.2R: %50 Kâr Al + BE)
-SFP_RR_TARGET_2 = 3.0          # TP2 Risk / Kazanc Orani (2.0R: Kalan %50 Ana Hedef)
+SFP_RR_TARGET_1 = 1.0          # TP1 Risk / Kazanc Orani (1.0R: %50 Kâr Al + BE)
+SFP_RR_TARGET_2 = 3.0          # TP2 Yedek R:R (15m aktif likidite havuzu yoksa fallback)
 SFP_MIN_RR_TARGET_1 = 1.0      # Zorunlu Minimum TP1 RR Eşiği
 SFP_MIN_RR_TARGET_2 = 2.0      # Zorunlu Minimum TP2 RR Eşiği
+SFP_MAX_RR_TARGET_2 = 5.0      # 15m Likidite Havuzu Maksimum TP2 RR Eşiği (CLT standardi)
+TP1_CLOSE_RATIO = 0.50         # TP1 (1.0R) seviyesinde kapatilan pozisyon orani (%50)
+TP2_CLOSE_RATIO = 0.30         # TP2 (15m Likidite Havuzu) kismi kar orani (%30 -> kalan %20 Runner)
+TP2_RUNNER_RATIO = 0.20        # TP2 sonrasi Trailing Stop ile surulen Runner orani (%20)
+TRAILING_LOCK_BUFFER_R = 0.75  # Havuz (TP2) sonrasi tepe-R (MFE) altindaki maksimum kar koruma tamponu
+TRAILING_MIN_LOCK_R = 1.0      # Havuz (TP2) ulasildiginda kilitlenecek asgari R (+1.0R)
+TRAILING_MIN_STEP_R = 0.20     # Canli Binance SL guncellemesi icin asgari R iyilesme adimi
 
 # --- ENTRY & İCRAAT PARAMETRELERİ (MODEL A: %50 CE SNIPER + iFVG + BREAKER) ---
 ENTRY_MODEL = os.getenv("ENTRY_MODEL", "CLOSE")  # "MIDPOINT" (%50 Consequent Encroachment) veya "CLOSE" (Market Kapanışı)
+CRYPTO_MIN_SL_PCT = float(os.getenv("CRYPTO_MIN_SL_PCT", "0.0085"))  # Kripto CLOSE girislerde asgari %0.85 SL mesafesi (dar SL komisyon erimesini onler)
 LIMIT_EXPIRY_BARS = int(os.getenv("LIMIT_EXPIRY_BARS", "32"))  # 15 dakikalık 16 bar = 4 saatlik limit emir geçerlilik süresi
 REQUIRE_ENTRY_REACTION = False       # Slice-Through / Tepkisiz bölge delinmesi durumunda limiti iptal et
 REQUIRE_PRO_TREND_AAA = False       # A+ ve AAA seviyesindeki kurumsal onaylı işlemlere izin ver (4H nötr dahil)
@@ -120,13 +128,36 @@ USE_IFVG_ENTRY = False               # Standart FVG yerine Inversion FVG (iFVG) 
 REQUIRE_STRUCTURAL_BREAKER = False   # Sweep öncesi son zıt yönlü Order Block (Breaker) gövde kırılımı zorunlu
 
 # Conservative operational limits; these are not fitted to historical returns.
-MAX_DAILY_LOSS_R = 3.0
-MAX_CONSECUTIVE_STOPS = 3
+# Gunluk -3R / 3 ardisik stop kilidi kullanici talebiyle devre disi (env ile tekrar acilabilir).
+ENABLE_DAILY_RISK_BRAKES = os.getenv("ENABLE_DAILY_RISK_BRAKES", "false").lower() == "true"
+MAX_DAILY_LOSS_R = float(os.getenv("MAX_DAILY_LOSS_R", "3.0"))
+MAX_CONSECUTIVE_STOPS = int(os.getenv("MAX_CONSECUTIVE_STOPS", "3"))
 MAX_OPEN_RISK_R = 3.0
 MAX_CURRENCY_RISK_R = 2.0
 
 # Toksik / Aşırı Sahte İğne Üreten Parite Filtresi (SFP Taramasından Muaf)
-EXCLUDED_SFP_SYMBOLS = ["GBP/JPY", "GBPJPY", "AUD/USD", "AUDUSD"]
+EXCLUDED_SFP_SYMBOLS = ["GBP/JPY", "GBPJPY", "AUD/USD", "AUDUSD", "AUD/JPY", "AUDJPY", "CAD/JPY", "CADJPY"]
+
+# --- BINANCE CANLI / TESTNET ICRAAT (LIVE EXECUTION) AYARLARI ---
+BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "")
+BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "")
+BINANCE_TESTNET = os.getenv("BINANCE_TESTNET", "false").lower() == "true"
+BINANCE_LIVE_TRADING = os.getenv("BINANCE_LIVE_TRADING", "false").lower() == "true"
+BINANCE_MARKET_TYPE = "futures"  # SADECE USDT-M Vadeli Islemler (Diger cuzdan ve bakiyelere kesinlikle dokunulmaz)
+BINANCE_AUTO_LEVERAGE = os.getenv("BINANCE_AUTO_LEVERAGE", "true").lower() == "true"
+BINANCE_DEFAULT_LEVERAGE = int(os.getenv("BINANCE_DEFAULT_LEVERAGE", "5"))
+BINANCE_MAX_LEVERAGE = int(os.getenv("BINANCE_MAX_LEVERAGE", "35"))
+BINANCE_RISK_PER_TRADE_USD = float(os.getenv("BINANCE_RISK_PER_TRADE_USD", "5.0"))
+BINANCE_MAX_RISK_USD = float(os.getenv("BINANCE_MAX_RISK_USD", "5.0"))  # Kesin SL tavanı: komisyon+kayma dahil asla $5 üzeri olmaz
+BINANCE_RISK_PERCENT = float(os.getenv("BINANCE_RISK_PERCENT", "5.0"))  # Sabit %5 Risk (100$ bakiye icin 5$)
+BINANCE_USE_PERCENT_RISK = os.getenv("BINANCE_USE_PERCENT_RISK", "true").lower() == "true"
+# --- KRİPTO KORELASYON & SEPET RİSKİ KALKANI ---
+# Altcoinlerin BTC ile yüksek korelasyonu nedeniyle aynı anda 5-6 coinin birden stop olmasını engeller
+MAX_ACTIVE_CRYPTO_TRADES = int(os.getenv("MAX_ACTIVE_CRYPTO_TRADES", "3"))        # Stopu henüz BE'ye çekilmemiş maks. aktif riskli işlem
+MAX_CRYPTO_SAME_DIRECTION = int(os.getenv("MAX_CRYPTO_SAME_DIRECTION", "3"))      # Aynı yönde (örn. 2 SHORT veya 2 LONG) maks. işlem
+MAX_TOTAL_CRYPTO_TRADES = int(os.getenv("MAX_TOTAL_CRYPTO_TRADES", "5"))          # BE'dekiler dahil portföydeki mutlak azami kripto sayısı
+
+
 
 # MODEL 2: İzin Verilen Likidite Havuzları (PDH/PDL + ASIAN_HIGH/ASIAN_LOW)
 SFP_ALLOWED_POOLS = ["ASIAN_HIGH", "ASIAN_LOW", "PDH", "PDL", "SWING_HIGH", "SWING_LOW"]
@@ -163,9 +194,24 @@ CRYPTO_SYMBOLS = [
     "RVN", "GALA", "SAND", "DOGE", "PEPE", "SHIB", "WIF", "BONK", "FLOKI", "PENGU", "SUI"
 ]
 
+CRYPTO_SYMBOL_SET = frozenset(CRYPTO_SYMBOLS)
+
+
 def is_crypto(symbol: str) -> bool:
-    clean = symbol.replace("/", "").replace("-", "").upper()
-    return any(c in clean for c in CRYPTO_SYMBOLS)
+    if not symbol:
+        return False
+    upper = str(symbol).strip().upper()
+    if "/" in upper or "-" in upper:
+        token = upper.replace("-", "/").split("/", 1)[0]
+    else:
+        token = upper
+        if token.endswith("USDT") and len(token) > 4:
+            token = token[:-4]
+        elif token.endswith("USD") and len(token) > 3 and token not in {"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "XAUUSD"}:
+            token = token[:-3]
+    if token.startswith("1000") and len(token) > 4:
+        token = token[4:]
+    return token in CRYPTO_SYMBOL_SET
 
 def is_session_active_for_scan(symbol: str, dt_utc: Optional[datetime] = None) -> bool:
     """
@@ -221,11 +267,25 @@ def is_market_open(symbol: str, dt_utc: Optional[datetime] = None) -> bool:
     if weekday == 6 and hour < 21:
         return False
 
-    # 4. Hisse ve Endeksler (QQQ, SPY vb.) hafta sonu tamamen kapalıdır
+    # 4. Hisse ve Endeksler (QQQ, SPY vb.) yalnızca ABD/AB nakit seansında aktiftir
     clean = symbol.replace("/", "").replace("-", "").upper()
-    if clean in ["NAS100", "QQQ", "SPY", "SPX", "US30", "GER40"]:
+    if clean in ["NAS100", "QQQ", "SPY", "SPX", "US30", "US100", "NDX"]:
         if weekday in [5, 6]:
             return False
+        from zoneinfo import ZoneInfo
+        dt_aware = dt_utc if dt_utc.tzinfo else dt_utc.replace(tzinfo=timezone.utc)
+        ny_dt = dt_aware.astimezone(ZoneInfo("America/New_York"))
+        ny_minutes = ny_dt.hour * 60 + ny_dt.minute
+        return (9 * 60 + 30) <= ny_minutes < (16 * 60)
+
+    if clean == "GER40":
+        if weekday in [5, 6]:
+            return False
+        from zoneinfo import ZoneInfo
+        dt_aware = dt_utc if dt_utc.tzinfo else dt_utc.replace(tzinfo=timezone.utc)
+        de_dt = dt_aware.astimezone(ZoneInfo("Europe/Berlin"))
+        de_minutes = de_dt.hour * 60 + de_dt.minute
+        return (9 * 60) <= de_minutes < (17 * 60 + 30)
 
     return True
 
@@ -314,5 +374,7 @@ ORB_TP1_MULT = 1.0                  # Range yuksekligi x 1.0
 ORB_TP2_MULT = 2.0                  # Range yuksekligi x 2.0
 
 # --- TARAMA PERIYODU ---
-SCAN_INTERVAL_SECONDS = 60        # Canli tarama dongusu (saniye)
+SCAN_INTERVAL_SECONDS = int(os.getenv("SCAN_INTERVAL_SECONDS", "30"))  # Canli tarama dongusu (saniye)
 SIGNAL_COOLDOWN_MINUTES = 45      # Ayni paritede ayni yonde yeni sinyal icin bekleme
+MARKET_SIGNAL_MAX_AGE_MINUTES = 20.0   # 15m bar suresi (15 dk) + kapanis sonrasi max 5 dk MARKET giris penceresi
+LIMIT_SIGNAL_MAX_AGE_MINUTES = 45.0    # LIMIT/ORB kurulumlari icin tetikleyici mum bayatlik limiti

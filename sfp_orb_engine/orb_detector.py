@@ -25,6 +25,7 @@ from .config import (
 from .orb_session_context import london_context
 from .volume_anomaly import VolumeAnomalyDetector
 from .entry_mechanics import calculate_ce_entry
+from .liquidity_pools import resolve_15m_tp2_liquidity_target
 
 
 def is_forex_symbol(symbol: str) -> bool:
@@ -34,6 +35,21 @@ def is_forex_symbol(symbol: str) -> bool:
     if any(idx in clean for idx in ["NAS100", "QQQ", "SPY", "SPX", "US30", "GER40", "XAU", "GOLD", "SILVER", "XAG"]):
         return False
     return True
+
+
+def _build_orb_targets(df_15m: pd.DataFrame, symbol: str, direction: str, entry: float, risk: float, close_price: float, fallback_atr: float) -> Dict[str, Any]:
+    atr_15m = float((df_15m["high"] - df_15m["low"]).tail(14).mean()) if (df_15m is not None and len(df_15m) > 0) else fallback_atr
+    if atr_15m <= 0:
+        atr_15m = fallback_atr
+    return resolve_15m_tp2_liquidity_target(
+        direction=direction,
+        entry=entry,
+        risk=risk,
+        atr=atr_15m,
+        curr_close=close_price,
+        symbol=symbol,
+        df_15m=df_15m,
+    )
 
 
 class ORBDetector:
@@ -180,8 +196,9 @@ class ORBDetector:
                 entry = ce_calc["entry_price"]
                 sl = ce_calc["stop_loss"]
                 risk = ce_calc["risk_distance"]
-                tp1 = ce_calc["tp1"]
-                tp2 = ce_calc["tp2"]
+                tps = _build_orb_targets(df, symbol, "LONG", entry, risk, t_close, orb_range)
+                tp1 = tps["tp1"]
+                tp2 = tps["tp2"]
 
                 grade = "A+" if vol_ratio >= 1.8 else ("A" if vol_ratio >= self.min_vol_ratio else "B+")
 
@@ -206,11 +223,15 @@ class ORBDetector:
                     "stop_loss": round_price(sl),
                     "tp1": round_price(tp1),
                     "tp2": round_price(tp2),
-                    "tp1_r": SFP_RR_TARGET_1,
+                    "tp1_r": tps["tp1_r"],
                     "risk_pips": round_price(risk),
-                    "rr_ratio": SFP_RR_TARGET_2,
-                    "tp1_note": f"Standart {SFP_RR_TARGET_1}R",
-                    "tp2_note": f"Standart {SFP_RR_TARGET_2}R",
+                    "rr_ratio": tps["rr_ratio"],
+                    "tp1_note": tps["tp1_note"],
+                    "tp2_note": tps["tp2_note"],
+                    "tp2_source": tps["tp2_source"],
+                    "tp2_pool_type": tps["tp2_pool_type"],
+                    "tp2_pool_price": tps["tp2_pool_price"],
+                    "tp2_timeframe": tps["tp2_timeframe"],
                     "orb_high": round_price(orb_high),
                     "orb_low": round_price(orb_low),
                     "orb_range": round_price(orb_range),
@@ -245,8 +266,9 @@ class ORBDetector:
                 entry = ce_calc["entry_price"]
                 sl = ce_calc["stop_loss"]
                 risk = ce_calc["risk_distance"]
-                tp1 = ce_calc["tp1"]
-                tp2 = ce_calc["tp2"]
+                tps = _build_orb_targets(df, symbol, "SHORT", entry, risk, t_close, orb_range)
+                tp1 = tps["tp1"]
+                tp2 = tps["tp2"]
 
                 grade = "A+" if vol_ratio >= 1.8 else ("A" if vol_ratio >= self.min_vol_ratio else "B+")
 
@@ -271,11 +293,15 @@ class ORBDetector:
                     "stop_loss": round_price(sl),
                     "tp1": round_price(tp1),
                     "tp2": round_price(tp2),
-                    "tp1_r": SFP_RR_TARGET_1,
+                    "tp1_r": tps["tp1_r"],
                     "risk_pips": round_price(risk),
-                    "rr_ratio": SFP_RR_TARGET_2,
-                    "tp1_note": f"Standart {SFP_RR_TARGET_1}R",
-                    "tp2_note": f"Standart {SFP_RR_TARGET_2}R",
+                    "rr_ratio": tps["rr_ratio"],
+                    "tp1_note": tps["tp1_note"],
+                    "tp2_note": tps["tp2_note"],
+                    "tp2_source": tps["tp2_source"],
+                    "tp2_pool_type": tps["tp2_pool_type"],
+                    "tp2_pool_price": tps["tp2_pool_price"],
+                    "tp2_timeframe": tps["tp2_timeframe"],
                     "orb_high": round_price(orb_high),
                     "orb_low": round_price(orb_low),
                     "orb_range": round_price(orb_range),

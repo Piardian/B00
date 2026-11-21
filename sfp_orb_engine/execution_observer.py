@@ -1,4 +1,5 @@
 """Passive research archive. Never participates in signal or exit decisions."""
+import contextlib
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
@@ -15,8 +16,12 @@ class ExecutionObserver:
     def __init__(self, path=None):
         self.path = Path(path or DATA_DIR / "execution_observations.sqlite3")
         self.follow_until = {}
+        self._bar_cache = {}
+        self._seen_trade_keys = set()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS bars (
                     symbol TEXT, timeframe TEXT, bar_time TEXT, first_seen_at TEXT,
@@ -36,14 +41,27 @@ class ExecutionObserver:
             """)
             last = db.execute("SELECT fingerprint FROM macro_snapshots ORDER BY available_at DESC, rowid DESC LIMIT 1").fetchone()
             self.last_macro_hash = last[0] if last else None
+        self._cache_version = self._db_version()
 
     def needs_capture(self, symbol):
         return self.follow_until.get(symbol, datetime.min.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc)
 
+    @contextlib.contextmanager
     def _connect(self):
-        db = sqlite3.connect(self.path, timeout=0.2)
-        db.execute("PRAGMA journal_mode=WAL")
-        return db
+        conn = sqlite3.connect(self.path, timeout=5.0)
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _db_version(self):
+        wal_path = Path(f"{self.path}-wal")
+        main_ns = self.path.stat().st_mtime_ns if self.path.exists() else None
+        if wal_path.exists():
+            ws = wal_path.stat()
+            return (main_ns, ws.st_mtime_ns, ws.st_size)
+        return (main_ns, None, 0)
 
     @staticmethod
     def _now():
@@ -55,19 +73,52 @@ class ExecutionObserver:
         df = completed_bars(frame, minutes, now)
         if df.empty:
             return
+
+        cur_ver = self._db_version()
+        if cur_ver != self._cache_version:
+            self._bar_cache.clear()
+            self._cache_version = cur_ver
+
+        src_label = source or "actual_live_provider_return; upstream feed unspecified"
         rows = []
         for b in df.to_dict(orient="records"):
             values = tuple(float(b[k]) for k in ("open", "high", "low", "close", "volume"))
             if not all(pd.notna(v) and abs(v) != float("inf") for v in values):
                 continue
             digest = hashlib.sha256(json.dumps(values).encode()).hexdigest()
-            rows.append((symbol, timeframe, b["datetime"].isoformat(), now, *values, digest,
-                         source or "actual_live_provider_return; upstream feed unspecified"))
+            rows.append((symbol, timeframe, b["datetime"].isoformat(), now, *values, digest, src_label))
+
+        if not rows:
+            return
+
+        cache_key = (symbol, timeframe)
+        sym_cache = self._bar_cache.setdefault(cache_key, {})
+        missing_times = [r[2] for r in rows if r[2] not in sym_cache]
+        if missing_times:
+            with self._connect() as db:
+                existing = db.execute(
+                    """SELECT bar_time, fingerprint FROM bars
+                       WHERE symbol=? AND timeframe=? AND bar_time >= ? AND bar_time <= ?
+                       ORDER BY first_seen_at ASC, rowid ASC""",
+                    (symbol, timeframe, min(missing_times), max(missing_times)),
+                ).fetchall()
+            for bt in missing_times:
+                sym_cache[bt] = ""
+            for bt, fp in existing:
+                sym_cache[bt] = fp
+
+        to_insert = [r for r in rows if sym_cache.get(r[2], "") != r[9]]
+        if not to_insert:
+            return
+
         with self._connect() as db:
-            db.executemany("""INSERT OR IGNORE INTO bars
-                SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ? != COALESCE((SELECT fingerprint FROM bars
-                WHERE symbol=? AND timeframe=? AND bar_time=? ORDER BY first_seen_at DESC, rowid DESC LIMIT 1),'')""",
-                [row + (row[9], row[0], row[1], row[2]) for row in rows])
+            db.executemany("INSERT OR IGNORE INTO bars VALUES (?,?,?,?,?,?,?,?,?,?,?)", to_insert)
+        for r in to_insert:
+            sym_cache[r[2]] = r[9]
+        if len(sym_cache) > 4000:
+            for stale_key in sorted(sym_cache.keys())[:-3000]:
+                sym_cache.pop(stale_key, None)
+        self._cache_version = self._db_version()
 
     def archive_macro(self, path, observed_at=None):
         path = Path(path)

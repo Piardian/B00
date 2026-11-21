@@ -8,7 +8,8 @@ from . import config
 TRT = timezone(timedelta(hours=3))
 NO_FILL_REASONS = {
     "INVALID_GHOST_SIGNAL", "EXPIRED_NO_FILL", "TIMEOUT_NO_FILL",
-    "ENTRY_REACTION_REJECTED", "RISK_LIMIT_CANCELLED",
+    "ENTRY_REACTION_REJECTED", "RISK_LIMIT_CANCELLED", "BINANCE_REJECTED",
+    "EXIT_UNKNOWN_UNVERIFIED",
 }
 
 
@@ -126,29 +127,74 @@ def orb_daily_attempt_used(symbol, now, history, trades):
     return False
 
 
-def risk_rejection(closed, active, symbol, risk_multiplier, now=None):
+def risk_rejection(closed, active, symbol, risk_multiplier, now=None, direction=None, *, live_binance=False):
     now = utc_time(now or datetime.now(timezone.utc))
     day = now.astimezone(TRT).date()
-    today = sorted((t for t in closed if t.get("close_reason") not in NO_FILL_REASONS
-                    and utc_time(t["closed_at"], legacy_local=True) <= now
-                    and utc_time(t["closed_at"], legacy_local=True).astimezone(TRT).date() == day),
-                   key=lambda t: utc_time(t["closed_at"], legacy_local=True))
-    # Use unweighted R conservatively, including legacy trades without a sizing record.
-    if sum(float(t.get("net_r", t.get("r_result", 0))) for t in today) <= -config.MAX_DAILY_LOSS_R:
-        return "DAILY_LOSS_LIMIT"
-    streak = 0
-    for t in reversed(today):
-        if t.get("close_reason") != "STOP_LOSS":
-            break
-        streak += 1
-    if streak >= config.MAX_CONSECUTIVE_STOPS:
-        return "CONSECUTIVE_STOP_LIMIT"
-    live = [t for t in active if t.get("status") in {"PENDING_LIMIT", "OPEN", "TP1_HIT", "TRAILING_ACTIVE"}]
-    if any(t.get("tracking_gap_at") for t in live):
+    scope_binance_live = bool(live_binance and config.is_crypto(symbol))
+    if getattr(config, "ENABLE_DAILY_RISK_BRAKES", False):
+        today = sorted((t for t in closed if t.get("close_reason") not in NO_FILL_REASONS
+                        and (not scope_binance_live or t.get("binance_executed") is True)
+                        and utc_time(t["closed_at"], legacy_local=True) <= now
+                        and utc_time(t["closed_at"], legacy_local=True).astimezone(TRT).date() == day),
+                       key=lambda t: utc_time(t["closed_at"], legacy_local=True))
+        # Use unweighted R conservatively, including legacy trades without a sizing record.
+        if config.MAX_DAILY_LOSS_R > 0 and sum(float(t.get("net_r", t.get("r_result", 0))) for t in today) <= -config.MAX_DAILY_LOSS_R:
+            return "DAILY_LOSS_LIMIT"
+        streak = 0
+        for t in reversed(today):
+            if t.get("close_reason") != "STOP_LOSS":
+                break
+            streak += 1
+        if config.MAX_CONSECUTIVE_STOPS > 0 and streak >= config.MAX_CONSECUTIVE_STOPS:
+            return "CONSECUTIVE_STOP_LIMIT"
+    live = [
+        t for t in active
+        if t.get("status") in {
+            "PENDING_LIMIT", "OPEN", "TP1_HIT", "TRAILING_ACTIVE",
+            "ORPHAN_MANAGED", "CLOSE_PENDING", "EXIT_UNCONFIRMED",
+        }
+    ]
+    gap_scope = [
+        t for t in live
+        if not scope_binance_live or t.get("binance_executed") is True or config.is_crypto(t.get("symbol", ""))
+    ]
+    if any(t.get("tracking_gap_at") for t in gap_scope):
         return "UNRESOLVED_TRACKING_GAP"
+    if any(
+        t.get("status") in {"ORPHAN_MANAGED", "CLOSE_PENDING", "EXIT_UNCONFIRMED"} or t.get("sl_repair_pending")
+        for t in gap_scope
+    ):
+        return "LIVE_POSITION_SAFETY_LOCK"
     if not math.isfinite(risk_multiplier) or not 0 < risk_multiplier <= 1:
         return "INVALID_RISK_MULTIPLIER"
+    # --- KRIPTO KORELASYON VE SEPET RISKI KALKANI ---
+    if config.is_crypto(symbol):
+        # Sadece borsada gercekten acilmis (veya backtest/golge) kripto islemleri kota tuketir; Binance'in reddettigi islemler yer kaplamaz
+        # 1. Mutlak Toplam Kripto Limiti (BE'dekiler dahil maks 5)
+        crypto_all = [t for t in live if config.is_crypto(t.get("symbol", "")) and t.get("binance_executed") is not False]
+        if len(crypto_all) >= getattr(config, "MAX_TOTAL_CRYPTO_TRADES", 3):
+            return "CRYPTO_TOTAL_EXPOSURE_LIMIT"
+
+        # 2. Risk Tasiyan Aktif Kripto Limiti (Stopu henuz BE'ye cekilmemis maks 3)
+        crypto_risk = [t for t in crypto_all if t.get("status") in {"PENDING_LIMIT", "OPEN"}]
+        if len(crypto_risk) >= getattr(config, "MAX_ACTIVE_CRYPTO_TRADES", 2):
+            return "CRYPTO_BASKET_CAPACITY_LIMIT"
+
+        # 3. Yonsel Korelasyon Limiti (Ayni yonde maks 2 SHORT veya 2 LONG)
+        if direction:
+            dir_upper = direction.upper()
+            same_dir = [t for t in crypto_risk if t.get("direction", "").upper() == dir_upper]
+            if len(same_dir) >= getattr(config, "MAX_CRYPTO_SAME_DIRECTION", 2):
+                return "CRYPTO_CORRELATION_DIRECTION_LIMIT"
+
     def exposure(t):
+        if config.is_crypto(t.get("symbol", "")) and t.get("binance_executed") is False:
+            return 0.0
+        if scope_binance_live:
+            if t.get("binance_executed") is not True:
+                return 0.0
+            if t.get("status") in {"TP1_HIT", "TRAILING_ACTIVE"}:
+                return 0.0
         return float(t.get("risk_multiplier", 1.0))
     if sum(exposure(t) for t in live) + risk_multiplier > config.MAX_OPEN_RISK_R:
         return "PORTFOLIO_RISK_LIMIT"

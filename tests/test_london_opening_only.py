@@ -72,4 +72,8 @@ def test_pending_limit_expires_at_cutoff_but_filled_position_still_tracks(monkey
     t.active_trades[0].update(status='OPEN',last_processed_bar='2025-01-15 11:59Z')
     clock.current=pd.Timestamp('2025-01-15 12:01Z').to_pydatetime()
     t.check_trade_progress('EUR/USD',dict(datetime='2025-01-15 12:00Z',open=1.005,high=1.03,low=1.001,close=1.02))
-    assert t.closed_trades[-1]['close_reason']=='TP2_HIT'
+    assert t.active_trades[0]['status']=='TRAILING_ACTIVE'
+    assert t.active_trades[0]['tp2_partial_hit'] is True
+    clock.current=pd.Timestamp('2025-01-15 12:02Z').to_pydatetime()
+    t.check_trade_progress('EUR/USD',dict(datetime='2025-01-15 12:01Z',open=1.018,high=1.019,low=1.009,close=1.010))
+    assert t.closed_trades[-1]['close_reason']=='TRAILING_STOP'

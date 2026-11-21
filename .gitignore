@@ -75,3 +75,7 @@ scratch/
 # Market data tapes
 *.parquet
 research/**/tapes/
+
+.pytest_tmp*/
+data/binance_exchange_info_cache.json
+data/binance_orders.json

@@ -7,6 +7,7 @@ import time
 import json
 import logging
 import os
+import threading
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 from datetime import datetime
@@ -14,6 +15,7 @@ import pandas as pd
 import numpy as np
 import yfinance as yf
 import requests
+from requests.adapters import HTTPAdapter
 
 from .config import TWELVE_DATA_KEYS, DATA_DIR, ZERO_API_MODE, is_crypto
 
@@ -35,6 +37,18 @@ class MarketDataProvider:
         self.current_key_idx = 0
         self.last_call_time = 0.0
         self.zero_api_mode = ZERO_API_MODE
+        self._local = threading.local()
+        self._yf_lock = threading.Lock()
+
+    def _get_session(self) -> requests.Session:
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            self._local.session = sess
+        return sess
 
     def _normalize_symbol(self, symbol: str) -> str:
         return symbol.replace("/", "").replace("-", "").upper()
@@ -63,8 +77,8 @@ class MarketDataProvider:
                 return df_binance
 
         # 2. Begonya Paylaşımlı Canlı JSON Dosyası (Disk Okuması - Taze ise 0 Kredi)
-        df_shared = self._load_from_shared_cache(clean_sym, interval, outputsize)
-        if df_shared is not None and len(df_shared) >= required:
+        df_shared = self._load_from_shared_cache(clean_sym, interval, outputsize, min_bars=required)
+        if df_shared is not None:
             return df_shared
 
         # 3. Yahoo Finance Fallback (Tamamen Ücretsiz - 0 Kredi)
@@ -82,7 +96,9 @@ class MarketDataProvider:
 
         return None
 
-    def _load_from_shared_cache(self, clean_sym: str, interval: str, outputsize: int) -> Optional[pd.DataFrame]:
+    def _load_from_shared_cache(
+        self, clean_sym: str, interval: str, outputsize: int, min_bars: int = 15
+    ) -> Optional[pd.DataFrame]:
         """Begonya ve swing-bos-core paylaşımlı klasöründen canlı JSON okur (bayatlık korumalı)."""
         now_ts = time.time()
         for base_dir in SHARED_CANDLE_DIRS:
@@ -94,20 +110,21 @@ class MarketDataProvider:
                 continue
 
             # Dosya mtime bayatlık kontrolü:
-            # 1m için maksimum 10 dakika (600s)
-            # 15m için maksimum 45 dakika (2700s)
-            # 1h için maksimum 3 saat (10800s)
+            # 1m için maksimum 10 dakika (600s; local yfinance fallback için 180s)
+            # 15m için maksimum 45 dakika (2700s; local fallback için 600s)
+            # 1h için maksimum 3 saat (10800s; local fallback için 1800s)
+            is_local_fallback = (base_dir == LOCAL_CANDLE_CACHE)
             file_age_sec = now_ts - file_path.stat().st_mtime
-            if interval in ["1m", "1min"] and file_age_sec > 600:
+            if interval in ["1m", "1min"] and file_age_sec > (180 if is_local_fallback else 600):
                 continue
-            elif interval in ["15m", "15min"] and file_age_sec > 2700:
+            elif interval in ["15m", "15min"] and file_age_sec > (600 if is_local_fallback else 2700):
                 continue
-            elif interval in ["1h", "1hour"] and file_age_sec > 10800:
+            elif interval in ["1h", "1hour"] and file_age_sec > (1800 if is_local_fallback else 10800):
                 continue
 
             try:
                 raw = json.loads(file_path.read_text(encoding="utf-8"))
-                if not raw or len(raw) < 15:
+                if not raw or len(raw) < max(15, min_bars):
                     continue
 
                 df = pd.DataFrame(raw)
@@ -164,27 +181,37 @@ class MarketDataProvider:
         else:
             b_interval = "1h"
 
-        url = f"https://api.binance.com/api/v3/klines?symbol={binance_sym}&interval={b_interval}&limit={outputsize}"
+        # Canlı emirler Binance USDT-M Futures üzerinde çalıştığı için önce Futures mumlarını çek
+        # (Spot ile Vadeli arasındaki makas kaynaklı giriş/SL kaymasını önler), yoksa Spot'a düş.
+        endpoints = [
+            (f"https://fapi.binance.com/fapi/v1/klines?symbol={binance_sym}&interval={b_interval}&limit={outputsize}", 1.0),
+            (f"https://fapi.binance.com/fapi/v1/klines?symbol=1000{binance_sym}&interval={b_interval}&limit={outputsize}", 1000.0),
+            (f"https://api.binance.com/api/v3/klines?symbol={binance_sym}&interval={b_interval}&limit={outputsize}", 1.0),
+        ]
 
-        try:
-            resp = requests.get(url, timeout=5)
-            if resp.status_code == 200:
-                raw = resp.json()
-                rows = []
-                for b in raw:
-                    rows.append({
-                        "datetime": pd.to_datetime(b[0], unit="ms"),
-                        "open": float(b[1]),
-                        "high": float(b[2]),
-                        "low": float(b[3]),
-                        "close": float(b[4]),
-                        "volume": float(b[5]),
-                    })
-                df = pd.DataFrame(rows)
-                if not df.empty:
-                    return df.sort_values("datetime").reset_index(drop=True)
-        except Exception:
-            pass
+        session = self._get_session()
+        for url, price_scale in endpoints:
+            try:
+                resp = session.get(url, timeout=5)
+                if resp.status_code == 200:
+                    raw = resp.json()
+                    if not isinstance(raw, list) or not raw:
+                        continue
+                    rows = []
+                    for b in raw:
+                        rows.append({
+                            "datetime": pd.to_datetime(b[0], unit="ms"),
+                            "open": float(b[1]) / price_scale,
+                            "high": float(b[2]) / price_scale,
+                            "low": float(b[3]) / price_scale,
+                            "close": float(b[4]) / price_scale,
+                            "volume": float(b[5]) * price_scale,
+                        })
+                    df = pd.DataFrame(rows)
+                    if not df.empty:
+                        return df.sort_values("datetime").reset_index(drop=True)
+            except Exception:
+                continue
         return None
 
     def _fetch_yfinance(self, symbol: str, interval: str, outputsize: int) -> Optional[pd.DataFrame]:
@@ -222,8 +249,12 @@ class MarketDataProvider:
             period = "1y"
 
         try:
-            ticker = yf.Ticker(yf_symbol)
-            hist = ticker.history(period=period, interval=yf_interval)
+            yf_lock = getattr(self, "_yf_lock", None)
+            if yf_lock is not None:
+                with yf_lock:
+                    hist = yf.Ticker(yf_symbol).history(period=period, interval=yf_interval)
+            else:
+                hist = yf.Ticker(yf_symbol).history(period=period, interval=yf_interval)
             if not hist.empty and len(hist) >= 15:
                 hist = hist.tail(outputsize).reset_index()
                 col_name = "Datetime" if "Datetime" in hist.columns else "Date"
@@ -251,7 +282,7 @@ class MarketDataProvider:
         url = "https://api.twelvedata.com/time_series"
         params = {"symbol": symbol, "interval": td_interval, "outputsize": outputsize, "apikey": api_key}
         try:
-            resp = requests.get(url, params=params, timeout=8)
+            resp = self._get_session().get(url, params=params, timeout=8)
             if resp.status_code == 200:
                 data = resp.json()
                 if "values" in data and isinstance(data["values"], list):

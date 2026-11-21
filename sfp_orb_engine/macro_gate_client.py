@@ -86,6 +86,7 @@ class MacroGateClient:
                 "execution_bias_gates": raw.get("execution_bias_gates", {}),
                 "deterministic_bias_gates": raw.get("deterministic_execution_bias_gates", {}),
                 "gate_conviction_multipliers": raw.get("gate_conviction_multipliers", {}),
+                "btc_decoupling_active": bool(raw.get("btc_decoupling_active", False)),
             }
         except Exception as e:
             logger.error(f"Makro kapı JSON okuma hatası: {e}")
@@ -162,6 +163,21 @@ class MacroGateClient:
             if gate_bias == "NEUTRAL_RANGE"
             else round(risk_mult * float(conv_map.get(norm_sym, 1.0)), 3)
         )
+
+        # 2.5. Forex Neutral Range Veto
+        # Adli Ledger & Win-Rate Denetimi Bulgusu:
+        # Forex piyasasında yönsel makro kanaat olmaksızın girilen NEUTRAL_RANGE işlemleri %27.3 WR ile -11.89R kayba yol açtı.
+        # Kriptoda ise NEUTRAL_RANGE işlemleri %73.8 WR ve +29.75R net kazanç ile motorun ana kâr kaynağı oldu.
+        # Dolayısıyla Forex varlıklarında NEUTRAL_RANGE kesin olarak engellenir; yalnızca SHORT_ONLY veya LONG_ONLY makro teyidi aranır.
+        if not is_crypto_sym and gate_bias == 'NEUTRAL_RANGE':
+            return {
+                'allowed': False,
+                'decision': 'VETO_FOREX_NEUTRAL_RANGE',
+                'reason': f'Forex paritesinde ({symbol}) NEUTRAL_RANGE işlemleri yasaklandı; yalnızca SHORT_ONLY veya LONG_ONLY makro teyidi aranır.',
+                'gate_bias': gate_bias,
+                'regime': regime,
+                'risk_multiplier': 0.0,
+            }
 
         # 3. Yönsel İzin Kontrolü
         if direction.upper() == "LONG":

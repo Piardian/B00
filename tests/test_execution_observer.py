@@ -145,3 +145,60 @@ def test_nas100_fallback_matches_shared_qqq_registry(monkeypatch):
     bars = data_provider.MarketDataProvider()._fetch_yfinance("NAS100", "1m", 50)
     assert requested == ["QQQ"]
     assert bars.close.iloc[-1] == 700.5
+
+
+def test_archive_bars_skips_unchanged_and_sees_external_revision(tmp_path):
+    path = tmp_path / "observation.db"
+    obs1 = ExecutionObserver(path)
+    obs2 = ExecutionObserver(path)
+    data = frame()
+    obs1.archive_bars("EUR/USD", "1m", data, "2000-01-03T07:02:00Z")
+    assert obs1.archive_bars("EUR/USD", "1m", data, "2000-01-03T07:02:00Z") is None
+
+    revised = data.copy()
+    revised.loc[0, "high"] = 101.2
+    obs2.archive_bars("EUR/USD", "1m", revised, "2000-01-03T07:02:01Z")
+
+    # Reverting back to original values via obs1 must detect obs2's external write
+    obs1.archive_bars("EUR/USD", "1m", data, "2000-01-03T07:02:02Z")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM bars").fetchone()[0] == 4
+
+
+def test_scan_universe_prefetches_with_tiered_micro_window():
+    engine = BegonyaEngine.__new__(BegonyaEngine)
+    engine.symbols = ["BTC/USD", "ETH/USD"]
+    calls = []
+    bars_1m = pd.DataFrame(dict(datetime=pd.date_range("2026-11-13T10:00Z", periods=5, freq="min"),
+                                open=100., high=101., low=99., close=100., volume=10.))
+
+    def fake_fetch(sym, interval="15m", outputsize=60):
+        calls.append((sym, interval, outputsize))
+        return bars_1m
+
+    engine.data_provider = Mock()
+    engine.data_provider.fetch_candles.side_effect = fake_fetch
+    engine.outcome_tracker = Mock()
+    engine.outcome_tracker.active_trades = []
+    engine.outcome_tracker.reconcile_with_binance.return_value = []
+    engine.outcome_tracker.has_active_trade.side_effect = lambda s: s == "BTC/USD"
+    engine.news_guard = Mock()
+    engine.news_guard.check_freeze.return_value = {"is_frozen": False}
+    engine._observe = Mock(return_value=False)
+    engine._log_telemetry = Mock()
+
+    received = {}
+    def fake_scan_symbol(sym, prefetched=None):
+        received[sym] = prefetched
+        return None
+
+    engine.scan_symbol = fake_scan_symbol
+    engine.scan_universe()
+
+    assert ("BTC/USD", "1m", 1000) in calls
+    assert ("ETH/USD", "1m", 120) in calls
+    assert ("ETH/USD", "15m", 300) in calls
+    assert ("ETH/USD", "1h", 1000) in calls
+    assert "micro" in received["BTC/USD"]
+    assert "df" in received["ETH/USD"] and "hourly" in received["ETH/USD"]
+

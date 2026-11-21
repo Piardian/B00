@@ -67,10 +67,10 @@ def test_replay_uses_live_ledger_and_never_changes_production_files(tmp_path, mo
     candidate_index = {('EUR/USD', start.floor('15min'))} if use_candidate_index else None
     result = replay.replay_month("unit-test", ["EUR/USD"], data, gates, tmp_path / "run", minimize_memory=minimize_memory, candidate_index=candidate_index, friction_multiplier=cost_multiplier)
     assert result["closed_filled_trades"] == 1
-    assert result["net_r"] == pytest.approx(2.1 - .08*cost_multiplier)
-    assert result["weighted_net_r"] == pytest.approx((2.1 - .08*cost_multiplier)*.5)
+    assert result["net_r"] == pytest.approx(1.55 - .08*cost_multiplier)
+    assert result["weighted_net_r"] == pytest.approx((1.55 - .08*cost_multiplier)*.5)
     assert result['friction_assumptions']['broker_costs_verified'] is False
     assert tracker_module.CLOSED_LEDGER_FILE == ledger_path
     assert (ledger_path.read_bytes() if ledger_path.exists() else None) == before
     saved = json.loads((tmp_path / "run/state/closed.json").read_text())
-    assert saved[0]["close_reason"] == "TP2_HIT"
+    assert saved[0]["close_reason"] == "TRAILING_STOP"

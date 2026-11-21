@@ -103,9 +103,13 @@ def test_fill_is_not_closed_using_earlier_wicks_and_duplicate_is_ignored(tracker
     tracker.check_trade_progress("EUR/USD", b)
     assert tracker.active_trades[0]["status"] == "OPEN"
     tracker.check_trade_progress("EUR/USD", bar(2, low=99.5, high=103.1))
-    assert tracker.closed_trades[0]["close_reason"] == "TP2_HIT"
-    assert tracker.closed_trades[0]["net_r"] == pytest.approx(2.02)
-    assert tracker.closed_trades[0]["weighted_net_r"] == pytest.approx(1.01)
+    assert tracker.active_trades[0]["status"] == "TRAILING_ACTIVE"
+    assert tracker.active_trades[0]["tp2_partial_hit"] is True
+    assert not tracker.closed_trades
+    tracker.check_trade_progress("EUR/USD", bar(3, low=99.8, high=100.4))
+    assert tracker.closed_trades[0]["close_reason"] == "TRAILING_STOP"
+    assert tracker.closed_trades[0]["net_r"] == pytest.approx(1.47)
+    assert tracker.closed_trades[0]["weighted_net_r"] == pytest.approx(0.735)
 
 
 def test_slice_through_cannot_erase_a_filled_stop(tracker):
@@ -151,8 +155,13 @@ def closed(reason="STOP_LOSS", net=-1.08, when="2000-01-03T07:00:00Z"):
     return dict(close_reason=reason, net_r=net, closed_at=when)
 
 
-def test_risk_brakes_reset_on_trt_day_and_ignore_unfilled_and_future():
+def test_risk_brakes_disabled_by_default_and_reset_when_enabled(monkeypatch):
     now = datetime(2000, 1, 3, 12, tzinfo=timezone.utc)
+    # Daily loss & consecutive-stop brakes are disabled by default
+    assert risk_rejection([closed()] * 4, [], "EUR/USD", .5, now) is None
+    assert risk_rejection([closed(net=-.1)] * 4, [], "EUR/USD", .5, now) is None
+
+    monkeypatch.setattr(config, "ENABLE_DAILY_RISK_BRAKES", True)
     assert risk_rejection([closed()] * 3, [], "EUR/USD", .5, now) == "DAILY_LOSS_LIMIT"
     assert risk_rejection([closed(net=-.1)] * 3, [], "EUR/USD", .5, now) == "CONSECUTIVE_STOP_LIMIT"
     assert risk_rejection([closed(when="2000-01-03T21:01:00Z")] * 3, [], "EUR/USD", .5, now) is None
@@ -168,7 +177,8 @@ def test_currency_and_portfolio_limits_include_pending_orders():
     assert risk_rejection([], active, "EUR/CHF", .1) == "PORTFOLIO_RISK_LIMIT"
 
 
-def test_pending_order_cancelled_when_daily_brake_activates(tracker):
+def test_pending_order_cancelled_when_daily_brake_activates(tracker, monkeypatch):
+    monkeypatch.setattr(config, "ENABLE_DAILY_RISK_BRAKES", True)
     tracker.closed_trades = [closed()] * 3
     tracker.check_trade_progress("EUR/USD", bar())
     assert tracker.closed_trades[-1]["close_reason"] == "RISK_LIMIT_CANCELLED"

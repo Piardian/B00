@@ -20,6 +20,7 @@ def calculate_ce_entry(
     orb_level: Optional[float] = None,
     tp1_r: float = 1.0,
     tp2_r: float = 3.0,
+    min_sl_pct: float = 0.0,
     **kwargs
 ) -> Dict[str, Any]:
     """
@@ -161,17 +162,27 @@ def calculate_ce_entry(
         if direction == "SHORT":
             stop_loss = peak_or_valley + ((atr * sl_buffer_atr) if atr > 0 else (entry_price * 0.0015))
             risk_dist = max(stop_loss - entry_price, (atr * 0.20) if atr > 0 else (entry_price * 0.0008))
+            if min_sl_pct > 0 and entry_price > 0:
+                min_sl_dist = entry_price * float(min_sl_pct)
+                if risk_dist < min_sl_dist:
+                    risk_dist = min_sl_dist
+                    stop_loss = entry_price + risk_dist
             tp1 = entry_price - (risk_dist * tp1_r)
             tp2 = entry_price - (risk_dist * tp2_r)
-            zone_high = peak_or_valley
+            zone_high = max(peak_or_valley, stop_loss)
             zone_low = close_price
         else:
             stop_loss = peak_or_valley - ((atr * sl_buffer_atr) if atr > 0 else (entry_price * 0.0015))
             risk_dist = max(entry_price - stop_loss, (atr * 0.20) if atr > 0 else (entry_price * 0.0008))
+            if min_sl_pct > 0 and entry_price > 0:
+                min_sl_dist = entry_price * float(min_sl_pct)
+                if risk_dist < min_sl_dist:
+                    risk_dist = min_sl_dist
+                    stop_loss = entry_price - risk_dist
             tp1 = entry_price + (risk_dist * tp1_r)
             tp2 = entry_price + (risk_dist * tp2_r)
             zone_high = close_price
-            zone_low = peak_or_valley
+            zone_low = min(peak_or_valley, stop_loss)
 
         return {
             "entry_price": round(entry_price, 6),

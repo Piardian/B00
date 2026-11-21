@@ -153,12 +153,12 @@ def main():
     p_sfp_orb = None
 
     try:
-        # 1. Mikro Motoru ve Makro Daemon'ı Başlat
+        # 1. Makro Kapı Verisini Önce Kontrol Et/Güncelle (Daemon ile başlangıç yarışını önle)
+        run_macro_sync()
+
+        # 2. Makro Daemon ve Mikro Motoru Başlat
         p_daemon = spawn_macro_daemon()
         p_sfp_orb = spawn_sfp_orb_engine()
-
-        # 2. Makro Kapı Verisini Kontrol Et
-        run_macro_sync()
 
         print("\n" + "=" * 70)
         print(" 🟢 BEGONYA 00 AKTİF VE NÖBETTE. DURDURMAK İÇİN CTRL+C.")
