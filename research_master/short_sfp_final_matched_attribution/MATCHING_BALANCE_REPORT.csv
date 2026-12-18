@@ -1,0 +1,5 @@
+sample,covariate,pre_mean,post_mean,smd
+RAW_WITH_ATR,atr_1h_pct,1.3928,2.254,0.6227
+RAW_WITH_ATR,stop_pct,1.033,1.246,0.295
+MATCHED_COHORT,atr_1h_pct,1.1725,1.1067,-0.063
+MATCHED_COHORT,stop_pct,0.778,0.8566,0.1205

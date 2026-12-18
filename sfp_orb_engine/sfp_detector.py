@@ -349,6 +349,18 @@ class SFPDetector:
             "fvg": None,
         }
 
+    @staticmethod
+    def _has_volume_or_fvg(vol_info: Dict[str, Any], fvg_conf: Dict[str, Any]) -> bool:
+        """Hacim anomalisinin yalnizca ATR genislemesiyle degil gercek hacim artisiyla veya FVG ile teyidini dogrular."""
+        has_real_vol = bool(
+            vol_info.get("is_anomaly")
+            and (
+                float(vol_info.get("spike_ratio") or 0.0) >= 1.4
+                or float(vol_info.get("z_score") or 0.0) >= 1.5
+            )
+        )
+        return bool(has_real_vol or fvg_conf.get("has_confluence"))
+
     def _detect_confirmed_sfp(self, df, symbol, htf_trend):
         from .strict_setup import confirm_structure
         from . import config
@@ -450,6 +462,10 @@ class SFPDetector:
         from . import config
         if config.REQUIRE_STRUCTURAL_BREAKER or config.USE_IFVG_ENTRY or config.REQUIRE_PRO_TREND_AAA:
             return self._detect_confirmed_sfp(df, symbol, htf_trend)
+        htf_upper = str(htf_trend or "UNKNOWN").upper()
+        if is_crypto(symbol) and getattr(config, "CRYPTO_REQUIRE_PRO_TREND", False):
+            if htf_upper not in {"BULLISH", "BEARISH"}:
+                return None
         if len(df) < 25 or not all(c in df.columns for c in ["high", "low", "close", "datetime"]):
             return None
 
@@ -508,10 +524,15 @@ class SFPDetector:
         recent_sl = [sl for sl in swing_lows if sl["index"] < curr_idx - 1 and (curr_idx - sl["index"]) <= 60]
         low_targets.extend(reversed(recent_sl))
 
-        # MODEL 2: Yalnızca izin verilen kurumsal havuzları filtrele (Saf London Judas: ASIAN_HIGH, ASIAN_LOW)
-        if SFP_ALLOWED_POOLS:
-            high_targets = [t for t in high_targets if t.get("pool_type") in SFP_ALLOWED_POOLS]
-            low_targets = [t for t in low_targets if t.get("pool_type") in SFP_ALLOWED_POOLS]
+        # Kripto: Yalnizca kurumsal havuzlar (PDH/PDL/ASIAN_HIGH); diger varliklar SFP_ALLOWED_POOLS kullanir
+        allowed_pools = (
+            getattr(config, "CRYPTO_ALLOWED_POOLS", None)
+            if is_crypto(symbol)
+            else None
+        ) or SFP_ALLOWED_POOLS
+        if allowed_pools:
+            high_targets = [t for t in high_targets if t.get("pool_type") in allowed_pools]
+            low_targets = [t for t in low_targets if t.get("pool_type") in allowed_pools]
 
         # 1. BEARISH SFP (Zirve Likiditesi Süpürme -> SHORT)
         for target in high_targets:
@@ -543,8 +564,7 @@ class SFPDetector:
             # C. FVG (Fair Value Gap / Dengesizlik) Confluence Analizi
             fvg_conf = self.check_fvg_confluence("SHORT", df, curr_idx, target_price, fvgs)
 
-            # İç swing tepeleri için: Ne hacim anomalisi ne de FVG teyidi yoksa testereden kaçınmak için pas geç
-            if target["pool_type"] == "SWING_HIGH" and not (vol_info["is_anomaly"] or fvg_conf["has_confluence"]):
+            if not self._has_volume_or_fvg(vol_info, fvg_conf):
                 continue
 
             # Geliştirme 1: Katı HTF Pro-Trend Kuralı (4H veya yapısal Güçlü Boğa Trendinde Tepe Short VETO)
@@ -561,10 +581,9 @@ class SFPDetector:
             upper_wick_ratio = upper_wick / max(peak_high - curr_low, 1e-8)
 
             if upper_wick_ratio >= self.min_wick_ratio:
-                # Pro-Trend vs Counter-Trend
-                if market_trend == "BULLISH" and target["pool_type"] == "SWING_HIGH":
-                    if not (vol_info.get("tier") == "TIER_3_ULTRA" or vol_info.get("absorption_type") == "BEARISH_ABSORPTION"):
-                        continue
+                # 15m kısa vadeli momentum tersindeyken (BULLISH) short alma
+                if market_trend == "BULLISH":
+                    continue
 
                 trend_alignment = "PRO_TREND" if effective_trend == "BEARISH" else ("COUNTER_TREND" if effective_trend == "BULLISH" else "NEUTRAL")
 
@@ -700,8 +719,7 @@ class SFPDetector:
             # C. FVG Confluence Analizi
             fvg_conf = self.check_fvg_confluence("LONG", df, curr_idx, target_price, fvgs)
 
-            # İç swing dipleri için: Ne hacim anomalisi ne de FVG teyidi yoksa pas geç
-            if target["pool_type"] == "SWING_LOW" and not (vol_info["is_anomaly"] or fvg_conf["has_confluence"]):
+            if not self._has_volume_or_fvg(vol_info, fvg_conf):
                 continue
 
             # Geliştirme 1: Katı HTF Pro-Trend Kuralı (4H veya yapısal Güçlü Ayı Trendinde Dip Long VETO)
@@ -718,9 +736,9 @@ class SFPDetector:
             lower_wick_ratio = lower_wick / max(curr_high - valley_low, 1e-8)
 
             if lower_wick_ratio >= self.min_wick_ratio:
-                if market_trend == "BEARISH" and target["pool_type"] == "SWING_LOW":
-                    if not (vol_info.get("tier") == "TIER_3_ULTRA" or vol_info.get("absorption_type") == "BULLISH_ABSORPTION"):
-                        continue
+                # 15m kısa vadeli momentum tersindeyken (BEARISH) long alma
+                if market_trend == "BEARISH":
+                    continue
 
                 trend_alignment = "PRO_TREND" if effective_trend == "BULLISH" else ("COUNTER_TREND" if effective_trend == "BEARISH" else "NEUTRAL")
 

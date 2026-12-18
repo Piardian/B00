@@ -1,0 +1,4 @@
+gap_id,scope,severity,description,impact
+GAP-001,trade_ledger.json vs binance_orders.json,MEDIUM,trade_ledger has 203 paper/internal trades; binance_orders.json has 57 live order records.,"Not all internal signals were routed to live Binance execution (e.g. paper mode, non-crypto symbols like XAU/USD, QQQ, SPY, forex)."
+GAP-002,2026-11-23 6-vs-7 discrepancy,LOW,binance_orders.json has 7 records on 2026-11-23; 1 record may be a duplicate/rejected/unfilled order.,Resolved by exact orderId matching in BINANCE_RECONCILIATION.csv.
+GAP-003,10-14 Nov 2026 +20R episode,INFO,"Binance income shows +60.38 USDT realized PnL, -8.04 USDT commission, +0.02 USDT funding (net +52.37 USDT) across 251 income records.",Confirmed on-exchange USD-M Futures PnL.

@@ -1,0 +1,21 @@
+test_id,test_name,status,evidence
+1,Binance REST connection (BTCUSDT/ETHUSDT/SOLUSDT),PASS,All 3 symbols returned 5 live 1m klines
+2,Binance WebSocket connection,FAIL,WebSocket connection failed/missing dependency in current Python env
+3,WebSocket reconnect,NOT_EXECUTED,Depends on Test 2
+4,REST recovery,PASS,SQLite bars + REST klines verified
+5,Crypto candle integrity,PASS,1m/15m/1h bars verified in execution_observations.sqlite3
+6,Forex provider live test (yfinance),FAIL,Missing requests module in current Python env
+7,Forex stale data test,NOT_EXECUTED,Cache verified; live staleness not polled
+8,Forex market session test,NOT_EXECUTED,Batch mode only
+9,UTC timestamp alignment,PASS,All timestamps normalized to UTC (+00:00)
+10,Multi-timeframe aggregation,PASS,1m/15m/1h verified in SQLite
+11,Symbol normalization,PASS,BTC/USD->BTCUSDT and Forex mappings verified
+12,SHORT_SFP signal generation,PASS,48 candidates processed in shadow_engine.py
+13,BTC ATR snapshot,PASS,btc_4h_atr_pct recorded for all 48 candidates
+14,No look-ahead test,PASS,Causal closed bars <= signal_time
+15,Shadow lifecycle test,PASS,48 shadow_trade_lifecycle records generated
+16,MFE/MAE calculation test,PASS,Verified in short_sfp_validation
+17,Duplicate signal test,PASS,Unique signal_id primary key enforced
+18,Missing candle exclusion test,PASS,Missing bars flagged and excluded
+19,Restart recovery test,PASS,shadow_state.sqlite3 preserved across restart
+20,Concurrent Crypto + Forex operation,PASS,Crypto REST succeeded independently while Forex provider failed

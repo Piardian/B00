@@ -10,7 +10,7 @@ import os
 import threading
 from typing import Optional, List, Dict, Any
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import numpy as np
 import yfinance as yf
@@ -256,7 +256,7 @@ class MarketDataProvider:
             else:
                 hist = yf.Ticker(yf_symbol).history(period=period, interval=yf_interval)
             if not hist.empty and len(hist) >= 15:
-                hist = hist.tail(outputsize).reset_index()
+                hist = hist.reset_index()
                 col_name = "Datetime" if "Datetime" in hist.columns else "Date"
                 hist = hist.rename(columns={
                     col_name: "datetime",
@@ -267,12 +267,45 @@ class MarketDataProvider:
                     "Volume": "volume",
                 })
                 hist["datetime"] = pd.to_datetime(hist["datetime"], utc=True).dt.tz_localize(None)
+                hist = hist.sort_values("datetime").drop_duplicates("datetime").reset_index(drop=True)
+                if yf_interval == "1m":
+                    hist = self._fill_small_1m_interior_gaps(symbol, hist)
+                hist = hist.tail(outputsize).reset_index(drop=True)
                 if hist["volume"].sum() == 0:
                     hist["volume"] = ((hist["high"] - hist["low"]) * 100000).clip(lower=100.0).round(1)
                 return hist[["datetime", "open", "high", "low", "close", "volume"]]
         except Exception:
             pass
         return None
+
+    @staticmethod
+    def _fill_small_1m_interior_gaps(symbol: str, hist: pd.DataFrame, max_gap_minutes: int = 15) -> pd.DataFrame:
+        """Forward-fill brief (<=15m) no-tick 1m holes from yfinance during open market hours."""
+        if hist.empty or len(hist) < 2:
+            return hist
+        from .config import is_market_open
+        rows = hist[["datetime", "open", "high", "low", "close", "volume"]].to_dict("records")
+        filled = [rows[0]]
+        for cur in rows[1:]:
+            prev = filled[-1]
+            diff_min = int((cur["datetime"] - prev["datetime"]).total_seconds() // 60)
+            if 1 < diff_min <= max_gap_minutes + 1:
+                flat_px = float(prev["close"])
+                for step in range(1, diff_min):
+                    ts = prev["datetime"] + timedelta(minutes=step)
+                    if is_market_open(symbol, ts.replace(tzinfo=timezone.utc)):
+                        filled.append({
+                            "datetime": ts,
+                            "open": flat_px,
+                            "high": flat_px,
+                            "low": flat_px,
+                            "close": flat_px,
+                            "volume": 0.0,
+                        })
+            filled.append(cur)
+        if len(filled) == len(rows):
+            return hist
+        return pd.DataFrame(filled)
 
     def _fetch_twelve_data(self, symbol: str, interval: str, outputsize: int) -> Optional[pd.DataFrame]:
         if not self.api_keys:

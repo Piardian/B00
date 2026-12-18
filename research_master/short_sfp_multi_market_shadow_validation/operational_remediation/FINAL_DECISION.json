@@ -1,0 +1,13 @@
+{
+  "CRYPTO_REST_STATUS": "VERIFIED",
+  "CRYPTO_WEBSOCKET_STATUS": "NOT_VERIFIED",
+  "FOREX_PROVIDER_STATUS": "NOT_VERIFIED",
+  "CONTINUOUS_ENGINE_STATUS": "VERIFIED_WITH_LIMITATIONS",
+  "BTC_FILTER_STATUS": "KEEP_AS_RESEARCH_FEATURE",
+  "root_causes": {
+    "binance_websocket": "HTTP 403 Forbidden: WebSocket upgrades are not allowed",
+    "twelvedata": "TWELVEDATA_API_KEY UNSET in .env",
+    "yfinance": "ZoneInfoNotFoundError (missing tzdata on Windows)"
+  },
+  "acceptance_summary": {"PASS": 14, "FAIL": 1, "BLOCKED": 1, "NOT_EXECUTED": 4}
+}

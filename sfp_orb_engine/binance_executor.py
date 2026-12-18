@@ -34,6 +34,8 @@ from .config import (
     BINANCE_MAX_RISK_USD,
     BINANCE_RISK_PERCENT,
     BINANCE_USE_PERCENT_RISK,
+    MAX_ACTIVE_CRYPTO_TRADES,
+    MAX_TOTAL_CRYPTO_TRADES,
     SFP_RR_TARGET_1,
     SFP_RR_TARGET_2,
     SFP_MIN_RR_TARGET_2,
@@ -41,6 +43,7 @@ from .config import (
     is_crypto,
     CRYPTO_SYMBOLS,
 )
+from .binance_entry_lock import check_binance_entry_capacity, serialize_binance_entry
 
 logger = logging.getLogger("Begonya00.BinanceExecutor")
 
@@ -94,6 +97,8 @@ class BinanceExecutor:
         self.leverage_brackets: Dict[str, int] = {}
         self.storage_corrupt: bool = False
         self._replace_intents: Dict[str, Dict[str, Any]] = {}
+        self._ip_blocked: bool = False
+        self._ip_recovery_pending: bool = False
         self.orders: List[Dict[str, Any]] = self._load_orders()
         self._last_known_balance: Optional[Dict[str, Any]] = None
 
@@ -246,8 +251,13 @@ class BinanceExecutor:
                         continue
                     return {"error": f"HTTP_{status_code}", "raw": data, "uncertain": is_order_post}
                 if status_code >= 400:
+                    if isinstance(data, dict) and data.get("code") == -2015:
+                        self._ip_blocked = True
                     logger.error(f"Binance API Hatası [{status_code}] {endpoint}: {data}")
                     return {"error": f"HTTP_{status_code}", "raw": data}
+                if signed and self._ip_blocked:
+                    self._ip_blocked = False
+                    self._ip_recovery_pending = True
                 return data
             except Exception as exc:
                 last_exc = exc
@@ -334,7 +344,17 @@ class BinanceExecutor:
         except Exception as e:
             logger.warning(f"Kaldıraç dilimleri (leverageBracket) okunamadı: {e}")
 
+    def consume_ip_recovery(self) -> bool:
+        """IP/API -2015 engeli sonrası ilk başarılı dönüşte bir kez True döner ve kaldıraç tablosunu yeniler."""
+        if not self._ip_recovery_pending:
+            return False
+        self._ip_recovery_pending = False
+        self._load_leverage_brackets()
+        return True
+
     def get_max_leverage(self, binance_symbol: str) -> int:
+        if not self.leverage_brackets and self.live_trading and self.is_configured():
+            self._load_leverage_brackets()
         if binance_symbol in self.leverage_brackets:
             return max(1, int(self.leverage_brackets[binance_symbol]))
         return BINANCE_MAX_LEVERAGE
@@ -759,6 +779,7 @@ class BinanceExecutor:
             self.format_price(binance_symbol, adj_tp2 * price_scale),
         )
 
+    @serialize_binance_entry
     def execute_signal(
         self,
         signal: Dict[str, Any],
@@ -782,6 +803,15 @@ class BinanceExecutor:
             return {"status": "SKIPPED_NOT_CRYPTO", "symbol": symbol}
 
         binance_symbol, price_scale = mapping
+        if self.live_trading and self.is_configured():
+            account_check = check_binance_entry_capacity(
+                self,
+                binance_symbol,
+                min(int(MAX_ACTIVE_CRYPTO_TRADES), int(MAX_TOTAL_CRYPTO_TRADES), 4),
+            )
+            if account_check:
+                logger.warning("Binance live entry skipped for %s: %s", binance_symbol, account_check["reason"])
+                return {"status": "REJECTED_SIZING", "reason": account_check["reason"]}
         scaled_tp1 = self.format_price(binance_symbol, tp1 * price_scale)
         scaled_tp2 = self.format_price(binance_symbol, tp2 * price_scale)
         entry_side = "BUY" if direction == "LONG" else "SELL"
@@ -948,7 +978,7 @@ class BinanceExecutor:
                 self._notify("⚠️ BINANCE KALDIRAÇ HATASI", f"• Sembol: <b>{binance_symbol}</b> ({direction})\n• Sebep: <code>{reason}</code>")
                 return {"status": "ENTRY_FAILED", "error": reason}
 
-            # 3. Adım: Ana Giriş Emrini Gönder (Limit veya Market)
+            # 3. Adım: Ana Giriş Emrini Gönder (Post-Only Maker GTX Limit veya Market)
             entry_params = {
                 "symbol": binance_symbol,
                 "side": entry_side,
@@ -958,9 +988,26 @@ class BinanceExecutor:
             }
             if is_limit:
                 entry_params["price"] = self._api_price(binance_symbol, scaled_entry)
-                entry_params["timeInForce"] = "GTC"
+                entry_params["timeInForce"] = "GTX"  # Post-Only Maker (2 bps vs 5 bps taker)
+                order_record["maker_post_only"] = True
 
             entry_resp = self._request("POST", "/fapi/v1/order", params=entry_params, signed=True)
+            # Binance -5022: Post-Only order would immediately match as taker -> retry once 1 tick passive, then GTC fallback
+            if is_limit and isinstance(entry_resp, dict) and "orderId" not in entry_resp and "-5022" in str(entry_resp):
+                tick = float(self.get_symbol_filters(binance_symbol).get("tick_size", 0.0) or 0.0)
+                if tick > 0:
+                    nudged = (scaled_entry - tick) if entry_side == "BUY" else (scaled_entry + tick)
+                    entry_params["price"] = self._api_price(binance_symbol, nudged)
+                    entry_params["newClientOrderId"] = f"{order_record['id']}_ENTRY2"
+                    logger.info(f"GTX -5022 sonrası 1 tick pasif Maker yeniden deneniyor: {binance_symbol} @ {entry_params['price']}")
+                    entry_resp = self._request("POST", "/fapi/v1/order", params=entry_params, signed=True)
+                if isinstance(entry_resp, dict) and "orderId" not in entry_resp and "-5022" in str(entry_resp):
+                    entry_params["price"] = self._api_price(binance_symbol, scaled_entry)
+                    entry_params["timeInForce"] = "GTC"
+                    entry_params["newClientOrderId"] = f"{order_record['id']}_ENTRY3"
+                    order_record["maker_post_only"] = False
+                    logger.info(f"GTX -5022 devam ettiği için GTC limit fallback uygulanıyor: {binance_symbol}")
+                    entry_resp = self._request("POST", "/fapi/v1/order", params=entry_params, signed=True)
             order_record["orders"]["entry"] = entry_resp
 
             if "orderId" not in entry_resp:
@@ -1453,6 +1500,26 @@ class BinanceExecutor:
             if "STOP" in otype:
                 return True
         return False
+
+    def is_external_trawma_position(self, binance_symbol: str) -> bool:
+        """Borsadaki açık pozisyonun kardeş Trawma botu (TRAWMA_*) tarafından açılıp açılmadığını denetler."""
+        if not (self.live_trading and self.is_configured()):
+            return False
+        resp = self._request("GET", "/fapi/v1/allOrders", params={"symbol": binance_symbol, "limit": 15}, signed=True)
+        if not isinstance(resp, list):
+            return False
+        latest_trawma_ts = -1
+        latest_begonya_ts = -1
+        for o in resp:
+            if float(o.get("executedQty") or 0.0) <= 0.0:
+                continue
+            cid = str(o.get("clientOrderId") or "")
+            ts = int(o.get("updateTime") or o.get("time") or 0)
+            if cid.startswith("TRAWMA_"):
+                latest_trawma_ts = max(latest_trawma_ts, ts)
+            elif cid.startswith("BIN_") or cid.startswith("BEG"):
+                latest_begonya_ts = max(latest_begonya_ts, ts)
+        return latest_trawma_ts > 0 and latest_trawma_ts > latest_begonya_ts
 
     def _place_stop_loss_algo(
         self, binance_symbol: str, exit_side: str, trigger_price: float, client_algo_id: Optional[str] = None

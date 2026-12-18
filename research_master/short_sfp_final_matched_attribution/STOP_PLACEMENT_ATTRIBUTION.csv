@@ -1,0 +1,3 @@
+sample,pre_stop_pct,post_stop_pct,pre_net_r,post_net_r
+RAW_WITH_ATR,1.033,1.246,0.761,-0.2213
+MATCHED_COHORT,0.778,0.8566,0.1883,-0.2237

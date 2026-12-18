@@ -50,7 +50,7 @@ def get_friction_config(symbol: str) -> Dict[str, float]:
 
 
 class OutcomeTracker:
-    def __init__(self, notifier: Optional[TelegramNotifier] = None, enable_binance_executor: bool = True):
+    def __init__(self, notifier: Optional[TelegramNotifier] = None, enable_binance_executor: bool = False):
         self.notifier = notifier or TelegramNotifier()
         self.storage_corrupt: bool = False
         self.active_trades = self._load_json(ACTIVE_TRADES_FILE)
@@ -438,6 +438,70 @@ class OutcomeTracker:
                 self.binance_executor.sync_outcome_event("EVENT_TRAILING_SL", trade)
         return True
 
+    def _maybe_apply_mid_profit_lock(
+        self,
+        trade: Dict[str, Any],
+        favorable_extreme: float,
+        event_time: Optional[datetime] = None,
+    ) -> bool:
+        """
+        TP1 sonrasi TP2 beklenirken fiyat +MID_PROFIT_LOCK_TRIGGER_R (+2.0R) seviyesine
+        ulasirsa SL'yi BE (0R) yerine +MID_PROFIT_LOCK_SL_R (+0.75R) seviyesine tasir.
+        TP2 emrini bozmaz ve status'u TP1_HIT olarak korur.
+        """
+        trigger_r = float(getattr(config, "MID_PROFIT_LOCK_TRIGGER_R", 2.0))
+        lock_r = float(getattr(config, "MID_PROFIT_LOCK_SL_R", 0.75))
+        if trigger_r <= 1.0 or lock_r <= 0.0:
+            return False
+        if trade.get("status") != "TP1_HIT" or trade.get("tp2_partial_hit") or trade.get("mid_profit_locked"):
+            return False
+
+        entry = float(trade["entry"])
+        risk = max(abs(entry - float(trade["original_sl"])), 1e-12)
+        long = trade["direction"] == "LONG"
+        tp2_val = float(trade.get("tp2") or 0.0)
+        tp2_r = ((tp2_val - entry) if long else (entry - tp2_val)) / risk if tp2_val > 0 else 0.0
+        if tp2_r <= trigger_r + 0.15:
+            return False
+
+        reached_r = ((float(favorable_extreme) - entry) if long else (entry - float(favorable_extreme))) / risk
+        prev_mfe = float(trade.get("max_favorable_r") or 0.0)
+        if reached_r > prev_mfe:
+            trade["max_favorable_r"] = round(reached_r, 3)
+        if max(reached_r, prev_mfe) + 1e-9 < trigger_r:
+            return False
+
+        new_sl = round_price((entry + lock_r * risk) if long else (entry - lock_r * risk))
+        curr_sl = float(trade.get("current_sl") or trade.get("original_sl") or entry)
+        if (new_sl <= curr_sl) if long else (new_sl >= curr_sl):
+            return False
+
+        is_live = (
+            is_crypto(trade.get("symbol", ""))
+            and trade.get("binance_executed") is True
+            and self.binance_executor is not None
+        )
+        if is_live:
+            sync_ok = self.binance_executor.sync_outcome_event("EVENT_TRAILING_SL", {**trade, "current_sl": new_sl})
+            if sync_ok is False:
+                logger.warning(f"⚠️ {trade.get('symbol')} ara kar kilidi (+{lock_r:.2f}R) Binance'a iletilemedi; BE korunuyor.")
+                return False
+
+        trade.update(
+            current_sl=new_sl,
+            mid_profit_locked=True,
+            mid_profit_lock_r=round(lock_r, 2),
+            mid_profit_locked_at=(event_time or datetime.now(timezone.utc)).isoformat(),
+        )
+        self._notify_lifecycle(
+            trade,
+            "MID_PROFIT_LOCK",
+            f"+{trigger_r:.1f}R aşıldı; TP2 beklenirken stop girişten +{lock_r:.2f}R ({new_sl:.6g}) kâr kilidine taşındı.",
+        )
+        if (not is_live) and self.binance_executor is not None:
+            self.binance_executor.sync_outcome_event("EVENT_TRAILING_SL", trade)
+        return True
+
     def check_trade_progress(self, symbol: str, current_bar: Dict[str, Any], df_15m: Optional[Any] = None):
         """Consume each completed UTC 1m bar once. Ambiguous OHLC exits use stop first.
 
@@ -467,6 +531,18 @@ class OutcomeTracker:
             while expected < bar_time and not is_market_open(symbol, expected):
                 expected += timedelta(minutes=1)
             if expected < bar_time:
+                is_live_bin = bool(is_crypto(symbol) and trade.get("binance_executed") is True)
+                gap_age_min = (bar_time - expected).total_seconds() / 60.0
+                # 1m engine replay fetches only ~1000 bars (~16.6h); a multi-hour
+                # shadow gap past backfill horizon cannot recover and must not brick new signals.
+                if not is_live_bin and gap_age_min > 720.0:
+                    logger.warning(
+                        "Shadow tracking gap expired for %s (%s -> %s, %.1f min); closing cleanly",
+                        trade["id"], expected, bar_time, gap_age_min,
+                    )
+                    trade["tracking_gap_at"] = expected.isoformat()
+                    self._close_trade(trade, "EXIT_UNKNOWN_UNVERIFIED", 0.0, event_time)
+                    continue
                 trade["tracking_gap_at"] = expected.isoformat()
                 logger.warning("Missing 1m history for %s at %s; awaiting backfill", trade["id"], expected)
                 remaining.append(trade)
@@ -545,12 +621,9 @@ class OutcomeTracker:
                     # (reconcile_with_binance) okunur; TP2 öncesi +1.5R gibi keyfi erken trailing KESİNLİKLE çalışmaz.
                     if (
                         status == "TP1_HIT"
-                        and trade.get("trailing_mode") == "POST_TP2_RUNNER"
-                        and trade.get("tp2_partial_mode") is False
-                        and float(trade.get("tp2") or 0.0) > 0.0
+                        and not trade.get("tp2_partial_hit")
                         and self.binance_executor
                     ):
-                        # Min lot / min notional nedeniyle TP2 limit emri konamadıysa tam %50 Runner havuz temasında Trailing açılır
                         mapping = self.binance_executor.map_symbol(symbol)
                         if mapping:
                             binance_symbol, scale = mapping
@@ -559,8 +632,13 @@ class OutcomeTracker:
                             )
                             if fut_ext:
                                 fut_h, fut_l = fut_ext[0] / scale, fut_ext[1] / scale
-                                tp2_val = float(trade["tp2"])
-                                if (fut_h >= tp2_val) if long else (fut_l <= tp2_val):
+                                tp2_val = float(trade.get("tp2") or 0.0)
+                                if (
+                                    trade.get("trailing_mode") == "POST_TP2_RUNNER"
+                                    and trade.get("tp2_partial_mode") is False
+                                    and tp2_val > 0.0
+                                    and ((fut_h >= tp2_val) if long else (fut_l <= tp2_val))
+                                ):
                                     tp1_share = float(trade.get("tp1_realized_share") or TP1_CLOSE_RATIO)
                                     trade.update(
                                         tp1_realized_share=tp1_share,
@@ -581,6 +659,12 @@ class OutcomeTracker:
                                         initial_activation=True,
                                         event_time=event_time,
                                         note_prefix="Futures havuz teması (Tam Runner): ",
+                                    )
+                                elif not trade.get("mid_profit_locked"):
+                                    self._maybe_apply_mid_profit_lock(
+                                        trade,
+                                        fut_h if long else fut_l,
+                                        event_time=event_time,
                                     )
                     elif (
                         status == "TRAILING_ACTIVE"
@@ -620,7 +704,7 @@ class OutcomeTracker:
                     if status == "OPEN":
                         reason, gross = "STOP_LOSS", -1.0
                     else:
-                        reason = "TRAILING_STOP" if status == "TRAILING_ACTIVE" else "BREAK_EVEN"
+                        reason = "TRAILING_STOP" if (status == "TRAILING_ACTIVE" or trade.get("mid_profit_locked")) else "BREAK_EVEN"
                         sl_r = ((sl - entry) if long else (entry - sl)) / risk
                         tp1_share, tp2_share, runner_share, tp2_real_r = self._position_split_shares(
                             trade, tp2_val=trade["tp2"], entry=entry, risk=risk, long=long
@@ -671,6 +755,8 @@ class OutcomeTracker:
                     peak_px = max(float(trade["tp2"]), high) if long else min(float(trade["tp2"]), low)
                     new_sl = self._compute_hybrid_trailing_sl(trade, peak_px, close, df_15m=df_15m)
                     self._apply_trailing_update(trade, new_sl, initial_activation=True, event_time=event_time)
+                elif status == "TP1_HIT":
+                    self._maybe_apply_mid_profit_lock(trade, high if long else low, event_time=event_time)
                 elif status == "TRAILING_ACTIVE":
                     peak_px = high if long else low
                     new_sl = self._compute_hybrid_trailing_sl(trade, peak_px, close, df_15m=df_15m)
@@ -782,6 +868,13 @@ class OutcomeTracker:
                 binance_symbol, scale = mapping
             else:
                 remaining.append(trade)
+                continue
+
+            ext_fn = getattr(executor, "is_external_trawma_position", None)
+            if status == "ORPHAN_MANAGED" and callable(ext_fn) and ext_fn(binance_symbol) is True:
+                logger.info(f"ℹ️ [KARDEŞ BOT İZOLASYONU] {binance_symbol} Trawma (TRAWMA_*) pozisyonu olduğu için Begonya takibinden ayrıldı.")
+                changed = True
+                reconciled.append({"id": trade["id"], "symbol": symbol, "action": "EXTERNAL_TRAWMA_DETACHED"})
                 continue
 
             pos_amt = pos_map.get(binance_symbol, 0.0)
@@ -1243,15 +1336,24 @@ class OutcomeTracker:
             if pos_amt > 1e-8 and trade.get("status") in ("OPEN", "TP1_HIT", "TRAILING_ACTIVE", "ORPHAN_MANAGED"):
                 has_sl = executor.has_active_stop_loss(binance_symbol)
                 if has_sl is False:
-                    logger.critical(f"🚨 [ÇIPLAK POZİSYON TESPİTİ] {binance_symbol} pozisyonunda aktif SL yok! Geri yükleniyor...")
+                    logger.critical(f"🚨 [STOPSUZ İŞLEM VAR] {binance_symbol} pozisyonunda aktif SL yok! Geri yükleniyor...")
                     if trade.get("original_sl") is not None and trade.get("entry") is not None:
                         restored = executor.restore_stop_loss(trade)
                         trade["sl_repair_pending"] = (restored is False)
                     else:
                         trade["sl_repair_pending"] = True
+                    if trade.get("sl_repair_pending") and not trade.get("no_sl_alerted"):
+                        trade["no_sl_alerted"] = True
+                        executor._notify(
+                            f"🚨 STOPSUZ İŞLEM VAR ({binance_symbol})",
+                            f"• Sembol: <b>{binance_symbol}</b> ({trade.get('direction', '?')})\n"
+                            f"• Aktif SL bulunamadı ve otomatik geri yüklenemedi.\n"
+                            f"• Pozisyon otomatik KAPATILMADI; lütfen Binance üzerinden stop kontrolü yapın.",
+                        )
                     changed = True
-                elif has_sl is True and trade.get("sl_repair_pending"):
+                elif has_sl is True and (trade.get("sl_repair_pending") or trade.get("no_sl_alerted")):
                     trade["sl_repair_pending"] = False
+                    trade.pop("no_sl_alerted", None)
                     changed = True
 
                 if (trade.get("tp1_update_pending") or trade.get("tp2_update_pending")) and hasattr(executor, "ensure_take_profit_orders"):
@@ -1284,6 +1386,10 @@ class OutcomeTracker:
         for bsym, raw_amt in pos_map.items():
             amt_val = float(raw_amt or 0.0)
             if amt_val <= 1e-8 or bsym in covered_symbols:
+                continue
+            ext_fn = getattr(executor, "is_external_trawma_position", None)
+            if callable(ext_fn) and ext_fn(bsym) is True:
+                logger.debug(f"Kardeş bot (TRAWMA_*) açık pozisyonu yetim taramasından hariç tutuldu: {bsym}")
                 continue
             confirmed_amt = executor.get_open_position_amt(bsym)
             if confirmed_amt is not None:
@@ -1402,28 +1508,49 @@ class OutcomeTracker:
                 or t.get("close_reason") == "TP2_HIT"
             )
 
-        sl_count = sum(1 for t in month_closed if t.get("close_reason") == "STOP_LOSS")
-        be_count = sum(
-            1 for t in month_closed
-            if (t.get("close_reason") == "BREAK_EVEN" and _had_real_tp1(t))
-            or t.get("close_reason") == "TRAILING_STOP"
-        )
-        tp2_count = sum(1 for t in month_closed if _had_real_tp2(t)) + sum(
-            1 for t in month_active if _had_real_tp2(t)
-        )
-        manual_count = sum(1 for t in month_closed if t.get("close_reason") == "MANUAL_CLOSE")
+        def _summarize_scope(closed_rows: List[Dict[str, Any]], active_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+            sl_cnt = sum(1 for t in closed_rows if t.get("close_reason") == "STOP_LOSS")
+            be_cnt = sum(
+                1 for t in closed_rows
+                if (t.get("close_reason") == "BREAK_EVEN" and _had_real_tp1(t))
+                or t.get("close_reason") == "TRAILING_STOP"
+            )
+            tp2_cnt = sum(1 for t in closed_rows if _had_real_tp2(t)) + sum(
+                1 for t in active_rows if _had_real_tp2(t)
+            )
+            manual_cnt = sum(1 for t in closed_rows if t.get("close_reason") == "MANUAL_CLOSE")
+            active_tp1_cnt = sum(1 for t in active_rows if t.get("status") in ["TP1_HIT", "TRAILING_ACTIVE"])
+            closed_tp1_cnt = sum(1 for t in closed_rows if _had_real_tp1(t))
+            tp1_cnt = active_tp1_cnt + closed_tp1_cnt
+            valid_cls = [t for t in closed_rows if t.get("close_reason") not in NO_FILL_REASONS]
+            def _sane_r(val: Any) -> float:
+                try:
+                    f = float(val)
+                except (TypeError, ValueError):
+                    return 0.0
+                return f if abs(f) <= 50.0 else 0.0
 
-        active_tp1 = sum(
-            1 for t in month_active if t.get("status") in ["TP1_HIT", "TRAILING_ACTIVE"]
-        )
-        closed_tp1 = sum(1 for t in month_closed if _had_real_tp1(t))
-        tp1_count = active_tp1 + closed_tp1
+            c_gross_r = sum(_sane_r(t.get("gross_r", t.get("r_result", 0.0))) for t in valid_cls)
+            c_net_r = sum(_sane_r(t.get("net_r", _sane_r(t.get("r_result", 0.0)) - 0.08)) for t in valid_cls)
+            usd_vals = [float(t["realized_net_usd"]) for t in valid_cls if t.get("realized_net_usd") is not None]
+            return {
+                "trade_count": len(valid_cls),
+                "tp1_count": tp1_cnt,
+                "tp2_count": tp2_cnt,
+                "be_count": be_cnt,
+                "sl_count": sl_cnt,
+                "manual_count": manual_cnt,
+                "gross_r": round(c_gross_r, 2),
+                "net_r": round(c_net_r, 2),
+                "realized_net_usd": round(sum(usd_vals), 2) if usd_vals else None,
+                "weighted_net_r": round(sum(t["weighted_net_r"] for t in valid_cls if "weighted_net_r" in t), 6),
+                "weighted_trade_count": sum("weighted_net_r" in t for t in valid_cls),
+            }
 
-        valid_closed = [t for t in month_closed if t.get("close_reason") not in NO_FILL_REASONS]
-        closed_gross_r = sum(float(t.get("gross_r", t.get("r_result", 0.0))) for t in valid_closed)
-        closed_net_r = sum(float(t.get("net_r", float(t.get("r_result", 0.0)) - 0.08)) for t in valid_closed)
-        closed_usd_list = [float(t["realized_net_usd"]) for t in valid_closed if t.get("realized_net_usd") is not None]
-        realized_net_usd = round(sum(closed_usd_list), 2) if closed_usd_list else None
+        month_summary = _summarize_scope(month_closed, month_active)
+        all_closed_scope = _dedupe_by_id([t for t in self.closed_trades if (not live_mode or t.get("binance_executed") is True)])
+        all_active_scope = _dedupe_by_id([t for t in self.active_trades if (not live_mode or t.get("binance_executed") is True)])
+        all_time_summary = _summarize_scope(all_closed_scope, all_active_scope)
 
         active_locked_gross_r = 0.0
         active_locked_net_r = 0.0
@@ -1440,8 +1567,8 @@ class OutcomeTracker:
                 active_locked_gross_r += round(g, 2)
                 active_locked_net_r += round(g - 0.08 * realized_sh, 2)
 
-        total_gross_r = round(closed_gross_r + active_locked_gross_r, 2)
-        total_net_r = round(closed_net_r + active_locked_net_r, 2)
+        total_gross_r = round(month_summary["gross_r"] + active_locked_gross_r, 2)
+        total_net_r = round(month_summary["net_r"] + active_locked_net_r, 2)
 
         tr_months = {
             1: "Ocak", 2: "Şubat", 3: "Mart", 4: "Nisan", 5: "Mayıs", 6: "Haziran",
@@ -1453,19 +1580,10 @@ class OutcomeTracker:
             "month_display": month_display,
             "month_key": month_key,
             "live_only": live_mode,
-            "trade_count": len(valid_closed),
-            "tp1_count": tp1_count,
-            "tp2_count": tp2_count,
-            "be_count": be_count,
-            "sl_count": sl_count,
-            "manual_count": manual_count,
-            "gross_r": round(closed_gross_r, 2),
-            "net_r": round(closed_net_r, 2),
-            "realized_net_usd": realized_net_usd,
-            "weighted_net_r": round(sum(t["weighted_net_r"] for t in valid_closed if "weighted_net_r" in t), 6),
-            "weighted_trade_count": sum("weighted_net_r" in t for t in valid_closed),
+            **month_summary,
             "total_gross_r": total_gross_r,
             "total_net_r": total_net_r,
+            "all_time": all_time_summary,
         }
 
     def _send_telegram_html(self, msg: str) -> bool:
@@ -1485,22 +1603,30 @@ class OutcomeTracker:
             return False
 
     def _format_counter_lines(self, counters: Dict[str, Any]) -> List[str]:
-        scope_lbl = "Canlı Borsa" if counters.get("live_only") else "Genel"
+        scope_lbl = "Canli Borsa" if counters.get("live_only") else "Genel"
         lines = [
-            f"📊 <b>AYLIK RESMİ SAYAÇ ({counters['month_display']} · {scope_lbl} · {counters['trade_count']} İşlem):</b>",
-            f"🎯 <b>TP1 Vurulan:</b> <code>{counters['tp1_count']}</code> (Tam TP2: <code>{counters['tp2_count']}</code>)",
-            f"🛡️ <b>BE / Kâr Stopu:</b> <code>{counters['be_count']}</code> | ✋ <b>Manuel:</b> <code>{counters.get('manual_count', 0)}</code>",
-            f"🛑 <b>SL (Stop Loss):</b> <code>{counters['sl_count']}</code>",
-            f"📈 <b>Brüt / Net R Toplamı:</b> <code>{counters['gross_r']:+.2f}R</code> / <code>{counters['net_r']:+.2f}R</code>",
+            f"<b>AYLIK RESMI SAYAC ({counters['month_display']} | Ayin 1'inden Bugune | {scope_lbl} | {counters['trade_count']} Islem):</b>",
+            f"<b>TP1 Vurulan:</b> <code>{counters['tp1_count']}</code> (Tam TP2: <code>{counters['tp2_count']}</code>)",
+            f"<b>BE / Kar Stopu:</b> <code>{counters['be_count']}</code> | <b>Manuel:</b> <code>{counters.get('manual_count', 0)}</code>",
+            f"<b>SL (Stop Loss):</b> <code>{counters['sl_count']}</code>",
+            f"<b>Aylik Brut / Net R:</b> <code>{counters['gross_r']:+.2f}R</code> / <code>{counters['net_r']:+.2f}R</code>",
         ]
         if counters.get("realized_net_usd") is not None:
-            lines.append(f"💵 <b>Kapanan Net Kâr/Zarar:</b> <code>{counters['realized_net_usd']:+.2f} USDT</code>")
+            lines.append(f"<b>Aylik Kapanan Net Kar/Zarar:</b> <code>{counters['realized_net_usd']:+.2f} USDT</code>")
+        all_time = counters.get("all_time")
+        if isinstance(all_time, dict):
+            all_usd = f" | <code>{all_time['realized_net_usd']:+.2f} USDT</code>" if all_time.get("realized_net_usd") is not None else ""
+            lines.extend([
+                f"<b>GENEL TOPLAM (Tum Zamanlar | {all_time['trade_count']} Islem):</b>",
+                f"<b>Genel TP1 / TP2 / BE / SL:</b> <code>{all_time['tp1_count']}</code> / <code>{all_time['tp2_count']}</code> / <code>{all_time['be_count']}</code> / <code>{all_time['sl_count']}</code>",
+                f"<b>Genel Net R / PnL:</b> <code>{all_time['net_r']:+.2f}R</code>{all_usd}",
+            ])
         if self.binance_executor and self.binance_executor.live_trading and self.binance_executor.is_configured():
             bal = self.binance_executor.get_account_balance()
             if bal and not bal.get("simulated"):
                 lines.append(
-                    f"💼 <b>Güncel Net Kasa:</b> <code>{bal['total_wallet_balance']:.2f} USDT</code> "
-                    f"(Kullanılabilir: <code>{bal['available_usdt']:.2f} USDT</code>)"
+                    f"<b>Guncel Net Kasa:</b> <code>{bal['total_wallet_balance']:.2f} USDT</code> "
+                    f"(Kullanilabilir: <code>{bal['available_usdt']:.2f} USDT</code>)"
                 )
         return lines
 
@@ -1512,19 +1638,19 @@ class OutcomeTracker:
         counters = self.get_monthly_counters()
 
         if event_type == "TP1":
-            title = f"🎉 HEDEF 1 (TP1) VURULDU! (Bu Ayın {counters['tp1_count']}. TP'si)"
+            title = f"HEDEF 1 (TP1) VURULDU (Bu Ayin {counters['tp1_count']}. TP'si)"
         elif event_type == "TRAILING_SL":
-            title = "📈 İZ SÜREN STOP AKTİF! (Kâr Koruma)"
+            title = "IZ SUREN STOP AKTIF (Kar Koruma)"
         elif event_type == "TRAILING_STOP":
-            title = f"🏆 İZ SÜREN STOPLA KAPANDI! ({trade.get('net_r', trade.get('r_result')):+.2f}R Net)"
+            title = f"IZ SUREN STOPLA KAPANDI ({trade.get('net_r', trade.get('r_result')):+.2f}R Net)"
         elif event_type == "TP2_HIT":
-            title = f"🏆 TAM KAZANÇ (TP2)! (Bu Ayın {counters['tp2_count']}. Tam Hedefi)"
+            title = f"TAM KAZANC (TP2) (Bu Ayin {counters['tp2_count']}. Tam Hedefi)"
         elif event_type == "BREAK_EVEN":
-            title = f"🛡️ BAŞABAŞ KAPANDI (BE)! (Bu Ayın {counters['be_count']}. BE'si)"
+            title = f"BASABAS KAPANDI (BE) (Bu Ayin {counters['be_count']}. BE'si)"
         elif event_type == "MANUAL_CLOSE":
-            title = f"✋ MANUEL KAPATILDI! ({trade.get('net_r', trade.get('r_result')):+.2f}R Net)"
+            title = f"MANUEL KAPATILDI ({trade.get('net_r', trade.get('r_result')):+.2f}R Net)"
         elif event_type == "STOP_LOSS":
-            title = f"🛑 STOP LOSS OLDU! (Bu Ayın {counters['sl_count']}. Stop'u)"
+            title = f"STOP LOSS OLDU (Bu Ayin {counters['sl_count']}. Stop'u)"
         else:
             title = event_type
 
@@ -1535,42 +1661,42 @@ class OutcomeTracker:
         st = trade.get("status", "OPEN")
 
         if st == "TRAILING_ACTIVE":
-            sl_badge = f"🔒 Kilitli Kârda (+{trade.get('trailing_r', 1.0)}R)"
+            sl_badge = f"Kilitli Karda (+{trade.get('trailing_r', 1.0)}R)"
         elif st == "TP1_HIT":
-            sl_badge = "🛡️ 0 Risk (Girişte / Başabaş)"
+            sl_badge = "0 Risk (Giriste / Basabas)"
         else:
-            sl_badge = "⚠️ Başlangıç SL"
+            sl_badge = "Baslangic SL"
 
         pool_tag = f" ({trade['tp2_pool_type']})" if trade.get("tp2_pool_type") else ""
         lines = [
-            "🌺 <b>BEGONYA 00 | İŞLEM GÜNCELLEMESİ</b>",
-            "━━━━━━━━━━━━━━━━━━━━━━",
+            "<b>BEGONYA 00 | ISLEM GUNCELLEMESI</b>",
+            "----------------------",
             f"<b>DURUM:</b> {title}",
-            f"🎯 <b>ENSTRÜMAN:</b> <code>{trade['symbol']}</code> ({trade['direction']})",
-            f"📌 <b>GİRİŞ:</b> <code>{entry_p}</code> | <b>GÜNCEL SL:</b> <code>{curr_sl}</code> ({sl_badge})",
-            f"🎯 <b>HEDEF 1:</b> <code>{tp1_p}</code> | <b>HEDEF 2 (TP2{pool_tag}):</b> <code>{tp2_p}</code>",
-            f"ℹ️ <b>AÇIKLAMA:</b> {details}",
-            "━━━━━━━━━━━━━━━━━━━━━━",
+            f"<b>ENSTRUMAN:</b> <code>{trade['symbol']}</code> ({trade['direction']})",
+            f"<b>GIRIS:</b> <code>{entry_p}</code> | <b>GUNCEL SL:</b> <code>{curr_sl}</code> ({sl_badge})",
+            f"<b>HEDEF 1:</b> <code>{tp1_p}</code> | <b>HEDEF 2 (TP2{pool_tag}):</b> <code>{tp2_p}</code>",
+            f"<b>ACIKLAMA:</b> {details}",
+            "----------------------",
             *self._format_counter_lines(counters),
-            "━━━━━━━━━━━━━━━━━━━━━━",
-            f"⏰ <i>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} TRT</i>",
+            "----------------------",
+            f"<i>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} TRT</i>",
         ]
         self._send_telegram_html("\n".join(lines))
 
     def send_wallet_summary_telegram(self, extra_lines: Optional[List[str]] = None) -> bool:
-        """Düzeltilmiş canlı sayaç, net gerçekleşen sonuç ve güncel Net Kasa özetini Telegram'a gönderir."""
+        """Duzeltilmis canli sayac, net gerceklesen sonuc ve guncel Net Kasa ozetini Telegram'a gonderir."""
         counters = self.get_monthly_counters()
         lines = [
-            "🌺 <b>BEGONYA 00 | DÜZELTİLMİŞ SAYAÇ & NET KASA ÖZETİ</b>",
-            "━━━━━━━━━━━━━━━━━━━━━━",
+            "<b>BEGONYA 00 | DUZELTILMIS SAYAC & NET KASA OZETI</b>",
+            "----------------------",
             *self._format_counter_lines(counters),
         ]
         if extra_lines:
-            lines.append("━━━━━━━━━━━━━━━━━━━━━━")
+            lines.append("----------------------")
             lines.extend(extra_lines)
         lines.extend([
-            "━━━━━━━━━━━━━━━━━━━━━━",
-            f"⏰ <i>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} TRT</i>",
+            "----------------------",
+            f"<i>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} TRT</i>",
         ])
         return self._send_telegram_html("\n".join(lines))
 

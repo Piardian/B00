@@ -1,0 +1,7 @@
+source,record_count,earliest_utc,latest_utc,notes
+fapi/v1/income,1052,2026-07-13T16:40:30.932000+00:00,2026-12-06T01:31:55.062000+00:00,"USD-M Futures income (REALIZED_PNL, COMMISSION, FUNDING_FEE, TRANSFER)"
+fapi/v1/userTrades,620,2026-07-13T16:41:52.409000+00:00,2026-12-06T01:31:55.062000+00:00,Queried 44 USDT symbols
+fapi/v1/allOrders,240,2026-11-10T14:11:11.387000+00:00,2026-12-06T01:31:55.061000+00:00,Queried 44 USDT symbols
+local:data/trade_ledger.json,203,2026-10-12T10:00:30.376064,2026-12-09T15:03:05.770441+00:00,Canonical internal bot trade ledger
+local:data/hybrid_ledger.json,12,2026-10-12T10:00:30.376064,2026-10-16T19:47:13.783262,Hybrid user-executed ledger
+local:data/binance_orders.json,57,2026-11-10T14:11:10Z,2026-11-27T09:30:24Z,Local Binance order placement log

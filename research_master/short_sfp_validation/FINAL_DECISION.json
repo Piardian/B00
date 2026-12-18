@@ -1,0 +1,9 @@
+{
+  "mfe_r_collapse_validated": "PARTIALLY_VALIDATED",
+  "mae_pct_explosion_validated": "VALIDATED",
+  "tp1_decline_validated": "VALIDATED",
+  "sl_increase_validated": "VALIDATED",
+  "regime_change_validated": "VALIDATED",
+  "pre_nov_15": {"n_bars": 60, "mfe_pct_mean": 1.9861, "mae_pct_mean": 0.3474, "mfe_r_mean": 3.273, "mae_r_mean": 0.9061, "tp1_pct": 73.33, "sl_pct": 25.0},
+  "post_nov_15": {"n_bars": 33, "mfe_pct_mean": 1.5009, "mae_pct_mean": 1.519, "mfe_r_mean": 1.3492, "mae_r_mean": 1.3049, "tp1_pct": 48.48, "sl_pct": 54.55}
+}

@@ -1,0 +1,6 @@
+mechanism,classification,supporting_evidence,against_evidence,sample_size
+Signal Quality,SIGNAL_DETERIORATION_SUPPORTED,"avg_MFE collapsed 3.273R->1.349R; reached_TP1 73.3%->48.5%; reached_SL 25.0%->54.5%","33/44 post-Nov 15 trades had bar coverage",114
+Market Regime,REGIME_CHANGE_SUPPORTED,"avg_risk_pct doubled 0.726%->1.327%; forward shadow 48/48 in BTC 4H ATR%>=2.40%","Historical BTC ATR% not available for all 114 trades",114
+Entry Execution,INSUFFICIENT_EVIDENCE,"55/57 binance_orders matched","Exact tick slippage not available for all 114",57
+Exit Management,INSUFFICIENT_EVIDENCE,"Duration similar (300.3 vs 322.7 min)","MFE itself collapsed; exits not primary cause",114
+Transaction Costs,INSUFFICIENT_EVIDENCE,"avg_fee_r unchanged (0.0560R vs 0.0545R)","Costs did not increase",114

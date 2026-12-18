@@ -241,9 +241,10 @@ def test_rejected_binance_trade_not_kept_as_paper_and_live_risk_scope(isolated_t
     eng._process_candidate(None, {**sig, "grade": "AAA", "risk_pips": 2.0})
     eng.notifier.send_notification.assert_not_called()
 
-    # Paper NAS100 tracking gap must not block live Binance crypto trades
+    # Paper NAS100 tracking gap must not block crypto trades (live or shadow), but blocks FX
     active = [{"symbol": "NAS100", "status": "OPEN", "tracking_gap_at": "2026-11-12T21:00:00Z", "risk_multiplier": 0.9}]
     assert risk_rejection([], active, "BTC/USD", 1.0, live_binance=True) is None
+    assert risk_rejection([], active, "BTC/USD", 1.0, live_binance=False) is None
     assert risk_rejection([], active, "EUR/USD", 1.0, live_binance=False) == "UNRESOLVED_TRACKING_GAP"
 
 

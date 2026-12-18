@@ -1,0 +1,7 @@
+variation_id,oos_n,oos_mean_r,z_stat,significant_bonferroni
+V0_BASELINE,58,-0.2747,-2.4646,False
+V1_SFP_ONLY,58,-0.2747,-2.4646,False
+V2_ORB_ONLY,0,0.0,0.0,False
+V3_LONG_ONLY,15,-0.6544,-3.7498,True
+V4_SHORT_ONLY,43,-0.1423,-1.0728,False
+V5_GRADE_A_PLUS,0,0.0,0.0,False

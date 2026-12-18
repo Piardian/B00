@@ -1,0 +1,12 @@
+{
+  "overall_classification": "MULTIPLE_FAILURE_MECHANISMS",
+  "mechanisms": {
+    "signal_quality": "SIGNAL_DETERIORATION_SUPPORTED",
+    "market_regime": "REGIME_CHANGE_SUPPORTED",
+    "entry_execution": "INSUFFICIENT_EVIDENCE",
+    "exit_management": "INSUFFICIENT_EVIDENCE",
+    "transaction_costs": "INSUFFICIENT_EVIDENCE"
+  },
+  "pre_nov_15": {"n": 70, "with_bars": 60, "avg_net_r": 0.6056, "avg_mfe_r": 3.273, "avg_mae_r": 0.906, "reached_tp1_pct": 73.3, "reached_sl_pct": 25.0, "avg_risk_pct": 0.726, "avg_fee_r": 0.056},
+  "post_nov_15": {"n": 44, "with_bars": 33, "avg_net_r": -0.166, "avg_mfe_r": 1.349, "avg_mae_r": 1.305, "reached_tp1_pct": 48.5, "reached_sl_pct": 54.5, "avg_risk_pct": 1.327, "avg_fee_r": 0.0545}
+}

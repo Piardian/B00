@@ -1,0 +1,8 @@
+{
+  "classification": "MIXED_CAUSES",
+  "common_support_limitation": "INSUFFICIENT_MATCHED_PAIRS_N_3",
+  "raw_with_atr": {"pre_n": 31, "post_n": 33, "atr_smd": 0.6227, "stop_smd": 0.2950},
+  "matched_cohort": {"n_pairs": 3, "atr_smd": -0.0630, "stop_smd": 0.1205, "mae_pct_diff": 0.5140, "mae_perm_p": 0.2244, "net_r_diff": -0.4120, "net_r_perm_p": 1.0},
+  "repeatable_edge_established": false,
+  "recommended_next_step": "Continue passive forward shadow collection without modifying production."
+}

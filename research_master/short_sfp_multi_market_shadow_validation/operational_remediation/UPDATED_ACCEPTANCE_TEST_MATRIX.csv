@@ -1,0 +1,21 @@
+test_id,test_name,status,notes
+1,Binance REST connection,PASS,BTCUSDT/ETHUSDT/SOLUSDT 3/3 live klines
+2,Binance WebSocket connection,BLOCKED,HTTP 403: WebSocket upgrades are not allowed
+3,WebSocket reconnect,NOT_EXECUTED,Blocked by Test 2
+4,REST recovery,PASS,Verified
+5,Crypto candle integrity,PASS,Verified in SQLite
+6,Forex provider live test,FAIL,TWELVEDATA_API_KEY UNSET; yfinance ZoneInfoNotFoundError
+7,Forex stale data test,NOT_EXECUTED,Depends on live Forex provider
+8,Forex market session test,NOT_EXECUTED,Depends on live Forex provider
+9,UTC timestamp alignment,PASS,Verified
+10,Multi-timeframe aggregation,PASS,Verified
+11,Symbol normalization,PASS,Verified
+12,SHORT_SFP signal generation,PASS,48 candidates processed
+13,BTC ATR snapshot,PASS,Verified
+14,No look-ahead test,PASS,Verified
+15,Shadow lifecycle test,PASS,Verified
+16,MFE/MAE calculation test,PASS,Verified
+17,Duplicate signal test,PASS,Verified
+18,Missing candle exclusion test,PASS,Verified
+19,Restart recovery test,PASS,Verified
+20,Concurrent Crypto + Forex operation,PASS,Fault isolation verified

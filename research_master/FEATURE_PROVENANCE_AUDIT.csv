@@ -1,0 +1,6 @@
+feature_group,fields,causal,source,notes
+Signal Core,"signal_id, timestamp, symbol, direction, entry, stop_loss, tp1, tp2",YES,sfp_orb_engine/engine.py,Generated at candle close
+BTC Regime,"btc_4h_atr_pct, btc_realized_vol, btc_trend_dir, btc_efficiency",YES,data/execution_observations.sqlite3 (bars),Computed from closed 4H/1H bars <= signal_time
+Altcoin Breadth,"alt_breadth, cross_sectional_median_ret, return_dispersion",YES,data/execution_observations.sqlite3 (bars),Cross-sectional closed bars <= signal_time
+Symbol Trend & RS,"symbol_4h_trend, rs_vs_btc, rs_vs_median",YES,data/execution_observations.sqlite3 (bars),Causal lookback
+Portfolio State,"open_positions, same_dir_exposure, agg_dir_risk",YES,virtual portfolio per policy,Tracked independently per P0-P8

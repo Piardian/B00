@@ -1,0 +1,11 @@
+policy_id,policy_name,dataset,candidates_total,vetoed_count,trade_count,net_r,expectancy_r,win_rate,profit_factor,max_dd_r,ci_low,ci_high
+P0,Original baseline,FORWARD_SHADOW_48,48,0,11,-5.878,-0.5344,0.3636,0.222,5.878,-0.9436,-0.1249
+P1,BTC regime filter,FORWARD_SHADOW_48,48,48,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+P2,Altcoin breadth,FORWARD_SHADOW_48,48,0,11,-5.878,-0.5344,0.3636,0.222,5.878,-0.9436,-0.1249
+P3,Symbol trend,FORWARD_SHADOW_48,48,0,11,-5.878,-0.5344,0.3636,0.222,5.878,-0.9436,-0.1249
+P4,Portfolio concentration,FORWARD_SHADOW_48,48,0,11,-5.878,-0.5344,0.3636,0.222,5.878,-0.9436,-0.1249
+P5,BTC + breadth,FORWARD_SHADOW_48,48,48,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+P6,BTC + symbol trend,FORWARD_SHADOW_48,48,48,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+P7,BTC + breadth + symbol trend,FORWARD_SHADOW_48,48,48,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+P8,BTC + breadth + symbol trend + concentration,FORWARD_SHADOW_48,48,48,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+P0_HIST,Original baseline (Historical trade_ledger),HISTORICAL_TRADE_LEDGER,193,0,193,21.2786,0.1103,0.3938,1.297,20.0205,-0.0462,0.2737

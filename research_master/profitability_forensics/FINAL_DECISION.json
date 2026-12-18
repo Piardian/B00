@@ -1,0 +1,13 @@
+{
+  "classification": "HISTORICAL_EDGE_CONFIRMED_OOS_FAILED",
+  "secondary_classification": "NO_REPRODUCIBLE_EDGE",
+  "nov_10_14_trades": 33,
+  "nov_10_14_net_r": 13.2814,
+  "oos_trades": 58,
+  "oos_net_r": -15.9331,
+  "oos_expectancy_r": -0.2747,
+  "full_clean_trades": 193,
+  "full_clean_net_r": 21.2786,
+  "validated_positive_edge_today": false,
+  "hypothesis_for_future_shadow_only": "SFP_VOLUME_ANOMALY SHORT under BTC 4H ATR% < 2.40%"
+}

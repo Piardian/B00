@@ -70,7 +70,7 @@ class BegonyaEngine:
         self.chart_renderer = ChartRenderer()
         self.notifier = TelegramNotifier()
         self.news_guard = NewsGuard()
-        self.outcome_tracker = OutcomeTracker(notifier=self.notifier)
+        self.outcome_tracker = OutcomeTracker(notifier=self.notifier, enable_binance_executor=False)
         self.signal_history = self._load_history()
         self._is_running = True
         try:
@@ -220,6 +220,18 @@ class BegonyaEngine:
         clean_sym = symbol.replace("/", "").replace("-", "").upper()
         if clean_sym in {ex.replace("/", "").replace("-", "").upper() for ex in EXCLUDED_SFP_SYMBOLS}:
             return None
+        btc_regime = (prefetched or {}).get("btc_regime") if is_crypto(symbol) else None
+        if is_crypto(symbol):
+            from . import config as _cfg
+            from .execution_policy import crypto_regime_status
+            if btc_regime is None and getattr(_cfg, "ENABLE_MARKET_REGIME_FILTER", True) and getattr(self, "data_provider", None) is not None:
+                anchor_sym = getattr(_cfg, "REGIME_ANCHOR_SYMBOL", "BTC/USD")
+                anchor_hourly = (
+                    prefetched["hourly"]
+                    if (prefetched is not None and "hourly" in prefetched and symbol == anchor_sym)
+                    else self.data_provider.fetch_candles(anchor_sym, interval="1h", outputsize=200)
+                )
+                btc_regime = crypto_regime_status(anchor_hourly)
         news_check = self.news_guard.check_freeze(symbol)
         if news_check["is_frozen"]:
             self._log_telemetry("SCAN_SKIPPED", {"symbol": symbol, "reason": "NEWS_FREEZE"})
@@ -242,7 +254,10 @@ class BegonyaEngine:
         )
         self._observe("archive_bars", symbol, "1h", hourly)
         htf_trend = higher_timeframe_trend(hourly, df.iloc[-1].datetime + pd.Timedelta(minutes=15))
-        if config.REQUIRE_PRO_TREND_AAA and htf_trend not in {"BULLISH", "BEARISH"}:
+        require_pro_trend = config.REQUIRE_PRO_TREND_AAA or (
+            is_crypto(symbol) and getattr(config, "CRYPTO_REQUIRE_PRO_TREND", False)
+        )
+        if require_pro_trend and htf_trend not in {"BULLISH", "BEARISH"}:
             self._log_telemetry("HTF_NOT_READY", {"symbol": symbol, "trend": htf_trend})
             return None
 
@@ -267,9 +282,72 @@ class BegonyaEngine:
         # 4. SFP + Hacim/ATR Anomalisi Taraması (PDH/PDL Öncelikli)
         sfp_res = self.sfp_detector.detect_sfp(df, symbol, htf_trend=htf_trend)
         if sfp_res:
+            if is_crypto(symbol):
+                excl_hours = tuple(getattr(config, "CRYPTO_EXCLUDED_HOURS_UTC", ()) or ())
+                if excl_hours and sfp_res.get("datetime") is not None:
+                    try:
+                        bar_dt = pd.to_datetime(sfp_res["datetime"])
+                        if bar_dt.tzinfo is None:
+                            bar_dt = bar_dt.tz_localize("UTC")
+                        else:
+                            bar_dt = bar_dt.tz_convert("UTC")
+                        close_hour = int((bar_dt + pd.Timedelta(minutes=15)).hour)
+                        if close_hour in excl_hours:
+                            self._log_telemetry("SCAN_SKIPPED", {
+                                "symbol": symbol,
+                                "reason": "CRYPTO_EXCLUDED_HOUR_UTC",
+                                "close_hour_utc": close_hour,
+                            })
+                            return None
+                    except Exception:
+                        pass
+                if getattr(config, "CRYPTO_BLOCK_OPPOSING_BTC_4H", False):
+                    btc_htf_trend = (prefetched or {}).get("btc_htf_trend")
+                    if btc_htf_trend is None and getattr(self, "data_provider", None) is not None:
+                        try:
+                            anchor_sym = getattr(config, "REGIME_ANCHOR_SYMBOL", "BTC/USD")
+                            anchor_hourly = (
+                                hourly
+                                if symbol == anchor_sym
+                                else self.data_provider.fetch_candles(anchor_sym, interval="1h", outputsize=900)
+                            )
+                            if isinstance(anchor_hourly, pd.DataFrame) and not anchor_hourly.empty:
+                                btc_htf_trend = higher_timeframe_trend(
+                                    anchor_hourly,
+                                    df.iloc[-1].datetime + pd.Timedelta(minutes=15),
+                                )
+                        except Exception:
+                            btc_htf_trend = None
+                    if (
+                        (btc_htf_trend == "BULLISH" and sfp_res["direction"] == "SHORT")
+                        or (btc_htf_trend == "BEARISH" and sfp_res["direction"] == "LONG")
+                    ):
+                        self._log_telemetry("SCAN_SKIPPED", {
+                            "symbol": symbol,
+                            "reason": "BTC_4H_OPPOSING_TREND",
+                            "btc_htf_trend": btc_htf_trend,
+                            "direction": sfp_res["direction"],
+                        })
+                        return None
+                if btc_regime and not btc_regime.get("allowed", True):
+                    self._process_candidate(
+                        df, sfp_res, shadow_only=True, btc_regime=btc_regime,
+                        market_breadth=(prefetched or {}).get("market_breadth"),
+                    )
+                    self._log_telemetry("SCAN_SKIPPED", {
+                        "symbol": symbol,
+                        "reason": f"MARKET_REGIME_{btc_regime.get('reason', 'BLOCKED')}",
+                        "atr_pct": btc_regime.get("atr_pct"),
+                        "er12": btc_regime.get("er12"),
+                        "shadow_candidate_recorded": True,
+                    })
+                    return sfp_res
             pool_lbl = sfp_res.get("pool_label", "Swing")
             logger.info(f"🎯 SFP Tespit Edildi: {symbol} -> {sfp_res['direction']} [{sfp_res['grade']} | {pool_lbl}]")
-            self._process_candidate(df, sfp_res)
+            self._process_candidate(
+                df, sfp_res, btc_regime=btc_regime,
+                market_breadth=(prefetched or {}).get("market_breadth"),
+            )
             return sfp_res
 
         # 5. ORB Seans Motoru Taraması
@@ -283,18 +361,43 @@ class BegonyaEngine:
                 as_of=datetime.now(timezone.utc))
             if orb_res:
                 orb_res["htf_trend"] = htf_trend
+                if is_crypto(symbol):
+                    if btc_regime and not btc_regime.get("allowed", True):
+                        self._process_candidate(
+                            df, orb_res, shadow_only=True, btc_regime=btc_regime,
+                            market_breadth=(prefetched or {}).get("market_breadth"),
+                        )
+                        self._log_telemetry("SCAN_SKIPPED", {
+                            "symbol": symbol,
+                            "reason": f"MARKET_REGIME_{btc_regime.get('reason', 'BLOCKED')}",
+                            "atr_pct": btc_regime.get("atr_pct"),
+                            "er12": btc_regime.get("er12"),
+                            "shadow_candidate_recorded": True,
+                        })
+                        return orb_res
                 expected = "BULLISH" if orb_res["direction"] == "LONG" else "BEARISH"
                 if htf_trend == expected:
                     orb_res["grade"] = "AAA (HTF ORB)"
                     orb_res["trend_alignment"] = "PRO_TREND"
                 logger.info(f"⚡ ORB Kırılımı Tespit Edildi: {symbol} -> {orb_res['direction']} [{orb_res['grade']}]")
-                self._process_candidate(df, orb_res)
+                self._process_candidate(
+                    df, orb_res, btc_regime=btc_regime,
+                    market_breadth=(prefetched or {}).get("market_breadth"),
+                )
                 return orb_res
 
         self._log_telemetry("NO_SETUP", {"symbol": symbol, "last_bar": str(df.iloc[-1].datetime), "htf_trend": htf_trend})
         return None
 
-    def _process_candidate(self, df, candidate: Dict[str, Any]):
+    def _process_candidate(
+        self,
+        df,
+        candidate: Dict[str, Any],
+        *,
+        shadow_only: bool = False,
+        btc_regime: Optional[Dict[str, Any]] = None,
+        market_breadth: Optional[Dict[str, Any]] = None,
+    ):
         symbol = candidate["symbol"]
         strategy = candidate["strategy"]
         direction = candidate["direction"]
@@ -353,7 +456,8 @@ class BegonyaEngine:
                 pass
 
         # 0b. Aktif Pozisyon Çift Kontrolü (Aynı sembolde ikinci açık pozisyon açılamaz)
-        if self.outcome_tracker.has_active_trade(symbol):
+        duplicate_active_symbol = self.outcome_tracker.has_active_trade(symbol)
+        if duplicate_active_symbol and not is_crypto(symbol):
             logger.info(f"🛡️ Aktif açık işlem var ({symbol}). Yeni sinyal reddedildi.")
             return
 
@@ -395,11 +499,37 @@ class BegonyaEngine:
             getattr(self.outcome_tracker, "binance_executor", None)
             and getattr(self.outcome_tracker.binance_executor, "live_trading", False)
         )
+        # Shadow candidates must be captured before paper-portfolio safety and
+        # capacity decisions; those decisions belong to each virtual policy.
+        if is_crypto(symbol):
+            archived = self._observe(
+                "archive_regime_shadow_candidate", candidate, btc_regime, market_breadth, ()
+            )
+            self._log_telemetry("SHADOW_CANDIDATE_ARCHIVE_RESULT", {
+                "symbol": symbol,
+                "strategy": strategy,
+                "direction": direction,
+                "candidate_key_candle": str(candidate.get("candle_time") or candidate.get("datetime") or candidate.get("timestamp") or ""),
+                "stored": archived is True,
+            })
         rejection = risk_rejection(self.outcome_tracker.closed_trades, self.outcome_tracker.active_trades,
                                    symbol, float(macro_eval["risk_multiplier"]), direction=direction,
                                    live_binance=live_bin)
+        if shadow_only:
+            self._log_telemetry("SHADOW_CANDIDATE_ONLY", {
+                "symbol": symbol,
+                "strategy": strategy,
+                "direction": direction,
+                "reason": (btc_regime or {}).get("reason", "REGIME_BLOCKED"),
+                "candidate": candidate,
+            })
+            return
         if rejection:
             self._log_telemetry("RISK_LIMIT_REJECTED", {"symbol": symbol, "reason": rejection})
+            return
+        if duplicate_active_symbol:
+            logger.info(f"🛡️ Aktif açık işlem var ({symbol}); aday yalnızca gölge defterine kaydedildi.")
+            self._log_telemetry("SHADOW_ONLY_DUPLICATE_SYMBOL", {"symbol": symbol})
             return
 
         logger.info(f"✅ Makro Kapı Onayı Alındı: {symbol} | Risk Çarpanı: {macro_eval['risk_multiplier']}x")
@@ -459,6 +589,15 @@ class BegonyaEngine:
             reconciled = self.outcome_tracker.reconcile_with_binance()
             if reconciled:
                 self._log_telemetry("BINANCE_RECONCILE", {"events": reconciled})
+            ex = getattr(self.outcome_tracker, "binance_executor", None)
+            if ex is not None and hasattr(ex, "consume_ip_recovery") and ex.consume_ip_recovery():
+                self._log_telemetry("BINANCE_API_SYNC_RECOVERED", {"brackets_loaded": len(getattr(ex, "leverage_brackets", {}) or {})})
+                notifier = getattr(self, "notifier", None)
+                if notifier is not None and notifier.is_configured():
+                    notifier.send_status_update(
+                        status="BİNANCE API SENKRONİZASYONU GERİ GELDİ",
+                        details="✅ Binance Futures API erişimi (-2015 sonrası) yeniden sağlandı; kaldıraç limitleri ve pozisyon takibi otomatik senkronize edildi.",
+                    )
         except Exception as e:
             logger.error(f"Binance pozisyon esitleme hatasi: {e}")
             self._log_telemetry("BINANCE_RECONCILE_ERROR", {"error": type(e).__name__, "detail": str(e)[:300]})
@@ -493,16 +632,164 @@ class BegonyaEngine:
                     except Exception:
                         pass
 
+        btc_regime = None
+        btc_htf_trend = None
+        market_breadth = None
+        if any(is_crypto(sym) for sym in ordered_symbols):
+            from . import config as _cfg
+            from .execution_policy import altcoin_market_breadth, crypto_regime_status
+            need_regime = getattr(_cfg, "ENABLE_MARKET_REGIME_FILTER", True)
+            need_btc_trend = getattr(_cfg, "CRYPTO_BLOCK_OPPOSING_BTC_4H", False)
+            if (need_regime or need_btc_trend) and getattr(self, "data_provider", None) is not None:
+                anchor_sym = getattr(_cfg, "REGIME_ANCHOR_SYMBOL", "BTC/USD")
+                anchor_hourly = (prefetched_map.get(anchor_sym) or {}).get("hourly")
+                if anchor_hourly is None or (need_btc_trend and len(anchor_hourly) < 800):
+                    try:
+                        anchor_hourly = self.data_provider.fetch_candles(
+                            anchor_sym, interval="1h", outputsize=(900 if need_btc_trend else 200)
+                        )
+                    except Exception:
+                        anchor_hourly = anchor_hourly
+                if need_regime:
+                    btc_regime = crypto_regime_status(anchor_hourly)
+                    self._handle_crypto_regime_transition(btc_regime)
+                    if not btc_regime.get("allowed", True):
+                        logger.info(
+                            f"⏸️ [PİYASA REJİM KORUMASI] Kripto yeni girişler duraklatıldı "
+                            f"({btc_regime.get('reason')}: BTC 4H ATR%={btc_regime.get('atr_pct')}%, "
+                            f"ER12={btc_regime.get('er12')}). Açık işlemler yönetilmeye devam ediyor."
+                        )
+                if need_btc_trend and isinstance(anchor_hourly, pd.DataFrame) and not anchor_hourly.empty:
+                    try:
+                        btc_htf_trend = higher_timeframe_trend(anchor_hourly, datetime.now(timezone.utc))
+                    except Exception:
+                        btc_htf_trend = None
+            hourly_by_symbol = {
+                sym: (prefetched_map.get(sym) or {}).get("hourly")
+                for sym in ordered_symbols
+                if is_crypto(sym)
+            }
+            market_breadth = altcoin_market_breadth(hourly_by_symbol, datetime.now(timezone.utc))
+
         findings = []
         for symbol in ordered_symbols:
             try:
-                res = self.scan_symbol(symbol, prefetched=prefetched_map.get(symbol))
+                sym_prefetched = prefetched_map.get(symbol)
+                if is_crypto(symbol) and (
+                    btc_regime is not None or btc_htf_trend is not None or market_breadth is not None
+                ):
+                    extra = {}
+                    if btc_regime is not None:
+                        extra["btc_regime"] = btc_regime
+                    if btc_htf_trend is not None:
+                        extra["btc_htf_trend"] = btc_htf_trend
+                    if market_breadth is not None:
+                        extra["market_breadth"] = market_breadth
+                    sym_prefetched = {**(sym_prefetched or {}), **extra}
+                res = self.scan_symbol(symbol, prefetched=sym_prefetched)
                 if res:
                     findings.append(res)
             except Exception as e:
                 logger.error(f"Sembol tarama hatası ({symbol}): {e}")
                 self._log_telemetry("SCAN_ERROR", {"symbol": symbol, "error": type(e).__name__, "detail": str(e)[:300]})
         return findings
+
+    def _handle_crypto_regime_transition(self, btc_regime: Optional[Dict[str, Any]]) -> None:
+        """Volatil/testere rejimine giriste ve cikista Telegram durum bildirimi gonderir (spamsiz kalici durum)."""
+        if not btc_regime:
+            return
+        cur_reason = str(btc_regime.get("reason") or "")
+        if cur_reason in ("DISABLED", "INSUFFICIENT_DATA", ""):
+            return
+
+        cur_allowed = bool(btc_regime.get("allowed", True))
+        state_file = config.DATA_DIR / "crypto_regime_state.json"
+        prev_state: Dict[str, Any] = {}
+        if state_file.exists():
+            try:
+                prev_state = json.loads(state_file.read_text(encoding="utf-8"))
+                if not isinstance(prev_state, dict):
+                    prev_state = {}
+            except Exception:
+                prev_state = {}
+
+        prev_notified = prev_state.get("notified_allowed")
+        prev_reason = prev_state.get("notified_reason") or prev_state.get("reason")
+        should_notify = (
+            (prev_notified is None and not cur_allowed)
+            or (prev_notified is True and not cur_allowed)
+            or (prev_notified is False and cur_allowed)
+        )
+
+        notified_allowed = prev_notified
+        notified_reason = prev_state.get("notified_reason")
+        if should_notify:
+            atr_pct = btc_regime.get("atr_pct")
+            er_pct = round(float(btc_regime.get("er12") or 0.0) * 100.0, 1)
+            as_of_4h = btc_regime.get("as_of_4h") or "-"
+
+            if not cur_allowed:
+                if cur_reason == "EXTREME_VOLATILITY":
+                    status_title = "REJİM KORUMASI AKTİF (AŞIRI VOLATİLİTE)"
+                    reason_label = f"Aşırı Volatilite Şoku (BTC 4H ATR% = %{atr_pct} | Eşik: &gt;= %{config.REGIME_EXTREME_ATR_PCT})"
+                else:
+                    status_title = "REJİM KORUMASI AKTİF (TESTERE PİYASASI)"
+                    reason_label = f"Yönsüz Yüksek Volatilite Testeresi (ATR% = %{atr_pct}, ER12 = %{er_pct})"
+                details = (
+                    f"⏸️ <b>Yeni kripto işlem girişleri duraklatıldı.</b>\n"
+                    f"• <b>Sebep:</b> {reason_label}\n"
+                    f"• <b>BTC 4H ER12:</b> %{er_pct} | <b>Son 4H Mum:</b> <code>{as_of_4h}</code>\n"
+                    f"• Açık işlemler yönetilmeye devam eder; piyasa normale dönünce otomatik bildirim gelecektir."
+                )
+            else:
+                status_title = "VOLATİL REJİM BİTTİ — TARAMA AKTİF"
+                details = (
+                    f"🟢 <b>Kripto piyasası normal koşullara döndü, yeni girişler yeniden aktif.</b>\n"
+                    f"• <b>BTC 4H ATR%:</b> %{atr_pct} | <b>ER12:</b> %{er_pct}\n"
+                    f"• <b>Çıkılan Rejim:</b> <code>{prev_reason or 'VOLATILE'}</code> (Son 4H: <code>{as_of_4h}</code>)"
+                )
+
+            if hasattr(self, "_log_telemetry"):
+                self._log_telemetry("REGIME_TRANSITION", {
+                    "from_allowed": prev_notified,
+                    "to_allowed": cur_allowed,
+                    "reason": cur_reason,
+                    "atr_pct": atr_pct,
+                    "er12": btc_regime.get("er12"),
+                })
+
+            notifier = getattr(self, "notifier", None)
+            sent = True
+            if notifier is not None and notifier.is_configured():
+                try:
+                    sent = bool(notifier.send_status_update(status=status_title, details=details))
+                except Exception as e:
+                    logger.warning(f"Rejim bildirim gönderim hatası: {e}")
+                    sent = False
+            if sent:
+                notified_allowed = cur_allowed
+                notified_reason = cur_reason
+        elif prev_notified is None and cur_allowed:
+            notified_allowed = True
+            notified_reason = cur_reason
+
+        payload = {
+            "allowed": cur_allowed,
+            "reason": cur_reason,
+            "atr_pct": btc_regime.get("atr_pct"),
+            "er12": btc_regime.get("er12"),
+            "as_of_4h": btc_regime.get("as_of_4h"),
+            "notified_allowed": notified_allowed,
+            "notified_reason": notified_reason,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = state_file.with_suffix(".tmp")
+            tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp_file.replace(state_file)
+        except Exception as e:
+            logger.debug(f"Rejim durum dosyası kaydedilemedi: {e}")
 
     def run_loop(self):
         """Otonom sürekli çalışma döngüsü."""

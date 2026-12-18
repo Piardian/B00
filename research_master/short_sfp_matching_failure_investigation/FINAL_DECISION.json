@@ -1,0 +1,8 @@
+{
+  "classification": "COMBINED_DATA_AND_MATCHING_LIMITATION",
+  "included_n": 64,
+  "missing_n": 50,
+  "included_mean_r": 0.2545,
+  "missing_mean_r": 0.3760,
+  "pairs_by_caliper": {"0.25": 2, "0.50": 3, "1.00": 7, "2.00": 11}
+}

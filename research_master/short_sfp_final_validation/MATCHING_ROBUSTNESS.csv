@@ -1,0 +1,9 @@
+method,caliper,n_pairs,direction_consistent_mae_up
+GREEDY_1TO1,0.25,2,True
+WITH_REPLACEMENT_NN,0.25,2,True
+GREEDY_1TO1,0.5,3,True
+WITH_REPLACEMENT_NN,0.5,3,True
+GREEDY_1TO1,1.0,7,True
+WITH_REPLACEMENT_NN,1.0,7,True
+GREEDY_1TO1,2.0,11,True
+WITH_REPLACEMENT_NN,2.0,13,True

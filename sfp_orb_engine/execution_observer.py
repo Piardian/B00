@@ -9,6 +9,7 @@ import sqlite3
 import pandas as pd
 
 from .config import DATA_DIR
+from . import config
 from .execution_policy import completed_bars, utc_time
 
 
@@ -38,7 +39,24 @@ class ExecutionObserver:
                     trade_id TEXT, fingerprint TEXT, observed_at TEXT, payload TEXT,
                     PRIMARY KEY(trade_id, fingerprint)
                 );
+                CREATE TABLE IF NOT EXISTS regime_shadow_candidates (
+                    candidate_key TEXT PRIMARY KEY, observed_at TEXT NOT NULL,
+                    symbol TEXT NOT NULL, strategy TEXT, direction TEXT,
+                    baseline_allowed INTEGER NOT NULL, btc_allowed INTEGER NOT NULL,
+                    portfolio_allowed INTEGER NOT NULL, payload TEXT NOT NULL
+                );
             """)
+            try:
+                recent = db.execute(
+                    "SELECT symbol, observed_at FROM regime_shadow_candidates ORDER BY observed_at"
+                ).fetchall()
+                now_utc = datetime.now(timezone.utc)
+                for symbol, seen_at in recent:
+                    until = utc_time(seen_at) + timedelta(days=7)
+                    if until > now_utc:
+                        self.follow_until[symbol] = max(until, self.follow_until.get(symbol, until))
+            except sqlite3.OperationalError:
+                pass
             last = db.execute("SELECT fingerprint FROM macro_snapshots ORDER BY available_at DESC, rowid DESC LIMIT 1").fetchone()
             self.last_macro_hash = last[0] if last else None
         self._cache_version = self._db_version()
@@ -149,3 +167,63 @@ class ExecutionObserver:
             rows.append((trade["id"], digest, now, payload))
         with self._connect() as db:
             db.executemany("INSERT OR IGNORE INTO trade_snapshots VALUES (?,?,?,?)", rows)
+
+    def archive_regime_shadow_candidate(
+        self, candidate, btc_regime, market_breadth=None, active_trades=(), observed_at=None,
+        provenance=None,
+    ):
+        """Record a signal and three shadow-policy decisions; this never routes orders."""
+        if not isinstance(candidate, dict) or not candidate.get("symbol"):
+            return
+        now = observed_at or self._now()
+        symbol = str(candidate["symbol"])
+        candle = candidate.get("candle_time") or candidate.get("datetime") or candidate.get("timestamp") or now
+        key = "|".join(str(x) for x in (
+            symbol, candidate.get("strategy", ""), candidate.get("direction", ""), candle
+        ))
+        reason = str((btc_regime or {}).get("reason", "INSUFFICIENT_DATA"))
+        btc_allowed = bool((btc_regime or {}).get("allowed", False)) and reason not in {
+            "INSUFFICIENT_DATA", "DISABLED", ""
+        }
+        direction = str(candidate.get("direction", "")).upper()
+        breadth = market_breadth or {"ready": False, "coherent": False, "reason": "INSUFFICIENT_ASSETS"}
+        breadth_aligns = bool(breadth.get("coherent")) and breadth.get("direction") == direction
+        if not btc_allowed:
+            breadth_policy_reason = f"BTC_REGIME_{reason}"
+        elif not breadth.get("ready"):
+            breadth_policy_reason = "BREADTH_INSUFFICIENT_ASSETS"
+        elif not breadth.get("coherent"):
+            breadth_policy_reason = "BREADTH_MIXED"
+        elif not breadth_aligns:
+            breadth_policy_reason = "BREADTH_OPPOSES_SIGNAL"
+        else:
+            breadth_policy_reason = "ALLOWED"
+        payload = {
+            "candidate": candidate,
+            "candidate_session": "weekend" if utc_time(now).weekday() >= 5 else "weekday",
+            "btc_regime": btc_regime or {"reason": "INSUFFICIENT_DATA", "allowed": False},
+            "market_breadth": breadth,
+            "paper_active_trades_diagnostic": len(active_trades),
+            "provenance": provenance or {"source": "engine_live_shadow_capture"},
+            "policies": {
+                "weekend_baseline": {"allowed": True, "reason": "BASELINE"},
+                "weekend_plus_btc_regime": {"allowed": btc_allowed, "reason": reason},
+                "weekend_btc_plus_breadth_concentration": {
+                    "allowed": btc_allowed and bool(breadth.get("ready")) and breadth_aligns,
+                    "reason": breadth_policy_reason,
+                    "same_direction_cap": int(getattr(config, "SHADOW_MAX_SAME_DIRECTION", 2)),
+                },
+            },
+            "execution": "SHADOW_ONLY_NO_ORDER",
+        }
+        with self._connect() as db:
+            cursor = db.execute(
+                """INSERT OR IGNORE INTO regime_shadow_candidates
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (key, now, symbol, candidate.get("strategy"), direction,
+                 1, int(btc_allowed), int(btc_allowed and bool(breadth.get("ready")) and breadth_aligns),
+                 json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)),
+            )
+        until = utc_time(now) + timedelta(days=7)
+        self.follow_until[symbol] = max(until, self.follow_until.get(symbol, until))
+        return cursor.rowcount == 1

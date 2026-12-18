@@ -1,0 +1,3 @@
+period,total_trades,eligible_with_bars,missing_bars,tp1_reached,tp1_rate_pct,sl_reached,sl_rate_pct,ambiguous_candles
+PRE_NOV_15,70,60,10,44,73.33,15,25.0,3
+POST_NOV_15,44,33,11,16,48.48,18,54.55,1

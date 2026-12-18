@@ -255,3 +255,25 @@ def test_short_tracking_and_be_stop_apply_only_on_next_bar(tracker):
     tracker.check_trade_progress("EUR/USD", bar(3, open=99.1, high=100.1, low=98.9, close=100))
     assert tracker.closed_trades[-1]["close_reason"] == "BREAK_EVEN"
     assert tracker.closed_trades[-1]["net_r"] == pytest.approx(.42)
+
+
+def test_stale_shadow_tracking_gap_expires_instead_of_deadlocking(tracker):
+    # More than 12h missing history on a shadow trade cannot be backfilled from a 1000-bar 1m fetch.
+    tracker.check_trade_progress("EUR/USD", bar(1, datetime="2000-01-03T20:00:00Z", open=100.0, high=100.2, low=99.8, close=100.1))
+    assert tracker.active_trades == []
+    assert len(tracker.closed_trades) == 1
+    assert tracker.closed_trades[0]["close_reason"] == "EXIT_UNKNOWN_UNVERIFIED"
+    assert tracker.closed_trades[0]["net_r"] == 0.0
+
+
+def test_yfinance_interior_1m_gap_fill_synthesizes_brief_open_market_holes():
+    from sfp_orb_engine.data_provider import MarketDataProvider
+    df = pd.DataFrame([
+        {"datetime": pd.Timestamp("2026-12-01 14:51:00"), "open": 1.089, "high": 1.089, "low": 1.0887, "close": 1.08873, "volume": 0.0},
+        {"datetime": pd.Timestamp("2026-12-01 14:53:00"), "open": 1.08873, "high": 1.0888, "low": 1.0887, "close": 1.08875, "volume": 0.0},
+    ])
+    filled = MarketDataProvider._fill_small_1m_interior_gaps("EUR/USD", df)
+    assert len(filled) == 3
+    assert filled.iloc[1]["datetime"] == pd.Timestamp("2026-12-01 14:52:00")
+    assert filled.iloc[1]["close"] == pytest.approx(1.08873)
+

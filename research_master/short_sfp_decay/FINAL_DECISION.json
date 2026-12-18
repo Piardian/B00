@@ -1,0 +1,8 @@
+{
+  "classification": ["TEMPORAL_DECAY", "REGIME_DEPENDENT", "NO_REPRODUCIBLE_EDGE"],
+  "short_sfp_total_114_r": 35.0891,
+  "short_sfp_pre_oos_71_r": 41.2062,
+  "short_sfp_oos_43_r": -6.1172,
+  "decay_onset_date": "2026-11-15",
+  "validated_positive_edge_today": false
+}

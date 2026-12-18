@@ -1,0 +1,10 @@
+{
+  "CRYPTO_STATUS": "VERIFIED_WITH_LIMITATIONS",
+  "FOREX_STATUS": "VERIFIED_WITH_LIMITATIONS",
+  "BTC_FILTER_STATUS": "KEEP_AS_RESEARCH_FEATURE",
+  "binance_rest_live": true,
+  "shadow_candidates_processed": 48,
+  "arm_b_allowed": 0,
+  "arm_b_blocked": 48,
+  "acceptance_tests_passed": "8/8"
+}

@@ -1,0 +1,4 @@
+arm,candidates,eligible,blocked,closed_net_r
+ARM_A_BASELINE,48,48,0,-5.878
+ARM_B_BTC_GATE_2.40,48,0,48,0.0
+ARM_C_BTC_FEATURE,48,48,0,-5.878

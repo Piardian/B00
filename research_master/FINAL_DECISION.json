@@ -1,0 +1,17 @@
+{
+  "mission": "BEGONYA_00_END_TO_END_RESEARCH",
+  "evaluated_at_utc": "2026-12-10T18:25:00Z",
+  "classification": "NEGATIVE_EXPECTANCY",
+  "regime_filtered_classification": "INSUFFICIENT_SAMPLE",
+  "production_hashes_unchanged": true,
+  "binance_reconciliation_exact_matches": "55/57",
+  "historical_clean_trades": 193,
+  "historical_net_r": 21.2786,
+  "oos_trades": 58,
+  "oos_net_r": -15.9331,
+  "oos_expectancy_r": -0.2747,
+  "forward_shadow_candidates": 48,
+  "forward_p0_closed_r": -5.878,
+  "forward_p1_vetoed": 48,
+  "recommendation": "Do not deploy baseline P0 live. Continue passive forward shadow collection for P1-P8 across normal BTC volatility regimes."
+}

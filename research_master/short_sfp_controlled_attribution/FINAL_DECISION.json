@@ -1,0 +1,10 @@
+{
+  "overall_classification": "MIXED_CAUSES",
+  "entry_timing_deterioration": "ENTRY_TIMING_DETERIORATION_SUPPORTED",
+  "volatility_effect": "VOLATILITY_EXPLAINS_MOST_DETERIORATION",
+  "stop_placement_change": "STOP_PLACEMENT_CHANGE_SUPPORTED",
+  "mae_15m_pct": {"pre": 0.1848, "post": 0.4626},
+  "mae_120m_pct": {"pre": 0.3709, "post": 0.7407},
+  "mae_in_atr": {"pre": 0.390, "post": 0.519},
+  "matched_symbol_mae_pct": {"pre": 0.5001, "post": 1.1115}
+}

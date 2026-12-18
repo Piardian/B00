@@ -1,0 +1,38 @@
+{
+  "crypto": {
+    "BTCUSDT": {
+      "rest_ok": true,
+      "ws_ok": false,
+      "ws_info": "module 'websockets' has no attribute 'connect'"
+    },
+    "ETHUSDT": {
+      "rest_ok": true,
+      "ws_ok": false,
+      "ws_info": "module 'websockets' has no attribute 'connect'"
+    },
+    "SOLUSDT": {
+      "rest_ok": true,
+      "ws_ok": false,
+      "ws_info": "module 'websockets' has no attribute 'connect'"
+    }
+  },
+  "forex": {
+    "EUR/USD": {
+      "yf_ok": false,
+      "yf_rows": "No module named 'requests'"
+    },
+    "GBP/USD": {
+      "yf_ok": false,
+      "yf_rows": "No module named 'requests'"
+    },
+    "USD/JPY": {
+      "yf_ok": false,
+      "yf_rows": "No module named 'requests'"
+    },
+    "XAU/USD": {
+      "yf_ok": false,
+      "yf_rows": "No module named 'requests'"
+    }
+  },
+  "dq_events": 1
+}

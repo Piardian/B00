@@ -1,0 +1,3 @@
+period,count,sum_gross_r,sum_fee_r,sum_net_r,mean_fee_r,median_dur_min
+PRE_OOS_71,71,45.2062,4.0,41.2062,0.0563,77.2
+OOS_43,43,-3.7972,2.32,-6.1172,0.054,52.1

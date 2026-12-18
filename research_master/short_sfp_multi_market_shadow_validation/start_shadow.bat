@@ -1,0 +1,2 @@
+@echo off
+python research_master/short_sfp_multi_market_shadow_validation/shadow_engine.py

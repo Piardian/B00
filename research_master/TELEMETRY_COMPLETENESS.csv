@@ -1,0 +1,10 @@
+field,total_records,non_null_count,completeness_pct,status
+candidate_key,48,48,100.0,OK
+observed_at,48,48,100.0,OK
+symbol,48,48,100.0,OK
+strategy,48,48,100.0,OK
+direction,48,48,100.0,OK
+baseline_allowed,48,48,100.0,OK
+btc_allowed,48,48,100.0,OK
+portfolio_allowed,48,48,100.0,OK
+payload,48,48,100.0,OK

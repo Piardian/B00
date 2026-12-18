@@ -1,0 +1,3 @@
+metric,n_pairs,mean_diff,ci_low,ci_high,perm_p
+matched_mae_pct_diff,3,0.514,0.0275,1.1564,0.2244
+matched_net_r_diff,3,-0.412,-1.6561,0.42,1.0

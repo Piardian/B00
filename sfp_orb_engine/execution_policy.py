@@ -59,6 +59,131 @@ def higher_timeframe_trend(hourly, as_of):
     return str(features.iloc[-1].trend) if len(features) else "UNKNOWN"
 
 
+def crypto_regime_status(hourly, as_of=None):
+    """Evaluate closed BTC 4H volatility (ATR%) and trend efficiency (ER12) for crypto entries."""
+    if not getattr(config, "ENABLE_MARKET_REGIME_FILTER", True):
+        return {"allowed": True, "reason": "DISABLED", "atr_pct": None, "er12": None}
+
+    now_utc = utc_time(as_of or datetime.now(timezone.utc))
+    df = completed_bars(hourly, 60, now_utc)
+    required = {"datetime", "high", "low", "close"}
+    if df.empty or not required.issubset(df.columns):
+        return {"allowed": True, "reason": "INSUFFICIENT_DATA", "atr_pct": None, "er12": None}
+
+    indexed = df.set_index("datetime")
+    ohlc = indexed.resample("4h", origin="start_day", label="left", closed="left").agg(
+        {"high": "max", "low": "min", "close": "last"}
+    )
+    counts = indexed["close"].resample("4h", origin="start_day", label="left", closed="left").count()
+    bars = ohlc[counts == 4].dropna().copy()
+    bars["available_at"] = bars.index + pd.Timedelta(hours=4)
+    bars = bars[bars["available_at"] <= now_utc]
+    if len(bars) < 16:
+        return {"allowed": True, "reason": "INSUFFICIENT_DATA", "atr_pct": None, "er12": None}
+
+    prev_close = bars["close"].shift(1)
+    tr = pd.concat(
+        [
+            bars["high"] - bars["low"],
+            (bars["high"] - prev_close).abs(),
+            (bars["low"] - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    atr14 = float(tr.rolling(14).mean().iloc[-1])
+    last_close = float(bars["close"].iloc[-1])
+    if not math.isfinite(atr14) or not math.isfinite(last_close) or last_close <= 0:
+        return {"allowed": True, "reason": "INSUFFICIENT_DATA", "atr_pct": None, "er12": None}
+
+    atr_pct = round((atr14 / last_close) * 100.0, 2)
+    closes = bars["close"].astype(float)
+    net_move = abs(float(closes.iloc[-1]) - float(closes.iloc[-13]))
+    path_move = float(closes.diff().abs().iloc[-12:].sum())
+    er12 = round((net_move / path_move) if path_move > 0 else 0.0, 4)
+
+    extreme_atr = float(getattr(config, "REGIME_EXTREME_ATR_PCT", 2.40))
+    chop_atr = float(getattr(config, "REGIME_CHOP_ATR_PCT", 1.50))
+    min_er = float(getattr(config, "REGIME_CHOP_MIN_ER", 0.35))
+
+    if atr_pct >= extreme_atr:
+        return {
+            "allowed": False,
+            "reason": "EXTREME_VOLATILITY",
+            "atr_pct": atr_pct,
+            "er12": er12,
+            "as_of_4h": str(bars["available_at"].iloc[-1]),
+        }
+    if atr_pct >= chop_atr and er12 < min_er:
+        return {
+            "allowed": False,
+            "reason": "CHOPPY_HIGH_VOL",
+            "atr_pct": atr_pct,
+            "er12": er12,
+            "as_of_4h": str(bars["available_at"].iloc[-1]),
+        }
+    return {
+        "allowed": True,
+        "reason": "CLEAN_REGIME",
+        "atr_pct": atr_pct,
+        "er12": er12,
+        "as_of_4h": str(bars["available_at"].iloc[-1]),
+    }
+
+
+def altcoin_market_breadth(hourly_by_symbol, as_of=None):
+    """Causal breadth of closed 4H altcoin returns; shadow use only."""
+    now_utc = utc_time(as_of or datetime.now(timezone.utc))
+    move_threshold = float(getattr(config, "SHADOW_BREADTH_MOVE_THRESHOLD_PCT", 0.20))
+    returns = []
+    as_of_values = []
+    for symbol, hourly in (hourly_by_symbol or {}).items():
+        if not config.is_crypto(symbol) or symbol.replace("/", "").upper().startswith("BTC"):
+            continue
+        df = completed_bars(hourly, 60, now_utc)
+        if df.empty or not {"datetime", "close"}.issubset(df.columns):
+            continue
+        indexed = df.set_index("datetime")["close"].astype(float)
+        groups = indexed.resample("4h", origin="start_day", label="left", closed="left")
+        closes = groups.last()[groups.count() == 4].dropna()
+        if len(closes) < 2 or float(closes.iloc[-2]) <= 0:
+            continue
+        bar_close_at = closes.index[-1] + pd.Timedelta(hours=4)
+        if bar_close_at > now_utc:
+            continue
+        returns.append((float(closes.iloc[-1]) / float(closes.iloc[-2]) - 1.0) * 100.0)
+        as_of_values.append(bar_close_at)
+
+    ups = sum(value >= move_threshold for value in returns)
+    downs = sum(value <= -move_threshold for value in returns)
+    neutral = len(returns) - ups - downs
+    if ups > downs:
+        direction, aligned = "LONG", ups
+    elif downs > ups:
+        direction, aligned = "SHORT", downs
+    else:
+        direction, aligned = "NEUTRAL", max(ups, downs)
+    share = round(aligned / len(returns), 4) if returns else 0.0
+    min_assets = int(getattr(config, "SHADOW_BREADTH_MIN_ASSETS", 10))
+    min_consensus = float(getattr(config, "SHADOW_BREADTH_MIN_CONSENSUS", 0.60))
+    ready = len(returns) >= min_assets
+    coherent = ready and share >= min_consensus and direction != "NEUTRAL"
+    return {
+        "ready": ready,
+        "coherent": coherent,
+        "reason": "COHERENT" if coherent else ("INSUFFICIENT_ASSETS" if not ready else "MIXED_BREADTH"),
+        "direction": direction,
+        "assets": len(returns),
+        "up": ups,
+        "down": downs,
+        "neutral": neutral,
+        "consensus_share": share,
+        "move_threshold_pct": move_threshold,
+        "min_assets": min_assets,
+        "min_consensus": min_consensus,
+        "as_of_4h": str(max(as_of_values)) if as_of_values else None,
+    }
+
+
 def validate_signal(signal):
     try:
         entry, sl, tp1, tp2 = (float(signal[k]) for k in ("entry", "stop_loss", "tp1", "tp2"))
@@ -156,7 +281,11 @@ def risk_rejection(closed, active, symbol, risk_multiplier, now=None, direction=
     ]
     gap_scope = [
         t for t in live
-        if not scope_binance_live or t.get("binance_executed") is True or config.is_crypto(t.get("symbol", ""))
+        if (
+            t.get("binance_executed") is True
+            or config.is_crypto(t.get("symbol", ""))
+            or (not scope_binance_live and not config.is_crypto(symbol))
+        )
     ]
     if any(t.get("tracking_gap_at") for t in gap_scope):
         return "UNRESOLVED_TRACKING_GAP"
@@ -196,7 +325,12 @@ def risk_rejection(closed, active, symbol, risk_multiplier, now=None, direction=
             if t.get("status") in {"TP1_HIT", "TRAILING_ACTIVE"}:
                 return 0.0
         return float(t.get("risk_multiplier", 1.0))
-    if sum(exposure(t) for t in live) + risk_multiplier > config.MAX_OPEN_RISK_R:
+    max_open_risk_r = (
+        max(float(config.MAX_OPEN_RISK_R), float(getattr(config, "MAX_ACTIVE_CRYPTO_TRADES", 4)))
+        if scope_binance_live
+        else float(config.MAX_OPEN_RISK_R)
+    )
+    if sum(exposure(t) for t in live) + risk_multiplier > max_open_risk_r:
         return "PORTFOLIO_RISK_LIMIT"
     legs = currency_legs(symbol)
     for leg in legs:

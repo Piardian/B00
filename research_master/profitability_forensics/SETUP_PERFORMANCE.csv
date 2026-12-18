@@ -1,0 +1,3 @@
+period,group,count,net_r,mean_r,median_r,win_rate,profit_factor,avg_win_r,avg_loss_r,max_dd_r,ci_low,ci_high,median_dur_min
+NOV_10_14_2026,SFP_VOLUME_ANOMALY,33,13.2814,0.4025,0.0,0.3939,2.465,1.7189,-0.4532,2.16,-0.0039,0.8779,85.7
+OOS_LAST_58,SFP_VOLUME_ANOMALY,58,-15.9331,-0.2747,0.0,0.2759,0.431,0.7535,-0.6664,17.7202,-0.4824,-0.0616,105.5

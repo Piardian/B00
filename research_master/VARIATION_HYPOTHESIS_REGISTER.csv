@@ -1,0 +1,7 @@
+variation_id,description,is_count,is_expectancy_r,oos_count,oos_expectancy_r
+V0_BASELINE,All closed historical trades,135,0.2756,58,-0.2747
+V1_SFP_ONLY,SFP strategy only,133,0.296,58,-0.2747
+V2_ORB_ONLY,ORB strategy only,2,-1.08,0,0.0
+V3_LONG_ONLY,Long direction only,64,-0.0624,15,-0.6544
+V4_SHORT_ONLY,Short direction only,71,0.5804,43,-0.1423
+V5_GRADE_A_PLUS,Grade A+ or AAA only,3,-1.08,0,0.0

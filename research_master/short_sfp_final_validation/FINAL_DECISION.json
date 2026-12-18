@@ -1,0 +1,10 @@
+{
+  "classification": "DATA_SELECTION_BIAS_SUPPORTED",
+  "pre_missing_rate": 0.5571,
+  "post_missing_rate": 0.2500,
+  "missing_rate_diff": 0.3071,
+  "missing_rate_diff_ci": [0.1342, 0.4801],
+  "greedy_vs_with_replacement_identical_up_to_1pct": true,
+  "all_methods_mae_direction_up": true,
+  "repeatable_edge_established": false
+}

@@ -1,0 +1,11 @@
+{
+  "overall_classification": "REPEATABLE_EDGE_NOT_ESTABLISHED",
+  "hypothesis_1_outlier_dependence": "PARTIALLY_SUPPORTED",
+  "hypothesis_2_short_sfp_source": "PARTIALLY_SUPPORTED",
+  "hypothesis_3_decay_explanation": "PARTIALLY_SUPPORTED",
+  "nov_10_14_all_33_r": 13.2814,
+  "nov_10_14_ex_top2_r": 6.3724,
+  "short_sfp_full_114_r": 35.0891,
+  "short_sfp_oos_43_r": -6.1172,
+  "validated_positive_edge_today": false
+}

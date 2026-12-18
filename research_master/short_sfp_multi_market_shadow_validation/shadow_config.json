@@ -1,0 +1,9 @@
+{
+  "crypto_symbols": ["BTC/USD", "ETH/USD", "SOL/USD"],
+  "forex_symbols": ["EUR/USD", "GBP/USD", "USD/JPY"],
+  "commodity_symbols": ["XAU/USD"],
+  "btc_4h_atr_threshold_pct": 2.40,
+  "shadow_db": "research_master/short_sfp_multi_market_shadow_validation/shadow_state.sqlite3",
+  "observations_db": "data/execution_observations.sqlite3",
+  "live_orders_enabled": false
+}

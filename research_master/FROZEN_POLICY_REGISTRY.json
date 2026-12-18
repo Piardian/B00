@@ -1,0 +1,65 @@
+{
+  "P0": {
+    "name": "Original baseline",
+    "btc_filter": false,
+    "breadth_filter": false,
+    "symbol_trend": false,
+    "concentration": false
+  },
+  "P1": {
+    "name": "BTC regime filter",
+    "btc_filter": true,
+    "breadth_filter": false,
+    "symbol_trend": false,
+    "concentration": false
+  },
+  "P2": {
+    "name": "Altcoin breadth",
+    "btc_filter": false,
+    "breadth_filter": true,
+    "symbol_trend": false,
+    "concentration": false
+  },
+  "P3": {
+    "name": "Symbol trend",
+    "btc_filter": false,
+    "breadth_filter": false,
+    "symbol_trend": true,
+    "concentration": false
+  },
+  "P4": {
+    "name": "Portfolio concentration",
+    "btc_filter": false,
+    "breadth_filter": false,
+    "symbol_trend": false,
+    "concentration": true
+  },
+  "P5": {
+    "name": "BTC + breadth",
+    "btc_filter": true,
+    "breadth_filter": true,
+    "symbol_trend": false,
+    "concentration": false
+  },
+  "P6": {
+    "name": "BTC + symbol trend",
+    "btc_filter": true,
+    "breadth_filter": false,
+    "symbol_trend": true,
+    "concentration": false
+  },
+  "P7": {
+    "name": "BTC + breadth + symbol trend",
+    "btc_filter": true,
+    "breadth_filter": true,
+    "symbol_trend": true,
+    "concentration": false
+  },
+  "P8": {
+    "name": "BTC + breadth + symbol trend + concentration",
+    "btc_filter": true,
+    "breadth_filter": true,
+    "symbol_trend": true,
+    "concentration": true
+  }
+}

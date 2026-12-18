@@ -1,0 +1,2 @@
+policy_id,veto_reason,vetoed_candidates,counterfactual_closed_r,interpretation
+P1,EXTREME_VOLATILITY (BTC 4H ATR% >= 2.40%),48,-5.878,Vetoed 11 closed trades that netted -5.878R in P0; avoided drawdown but sample is 100% blocked.

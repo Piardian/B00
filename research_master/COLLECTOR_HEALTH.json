@@ -1,0 +1,10 @@
+{
+  "checked_at_utc": "2026-12-10T18:21:37.492201+00:00",
+  "sqlite_db": "data/execution_observations.sqlite3",
+  "bars_count": 5648100,
+  "macro_snapshots_count": 516,
+  "trade_snapshots_count": 37220,
+  "regime_shadow_candidates_count": 48,
+  "jsonl_telemetry_path": "telemetry/engine_telemetry.jsonl",
+  "status": "OPERATIONAL"
+}

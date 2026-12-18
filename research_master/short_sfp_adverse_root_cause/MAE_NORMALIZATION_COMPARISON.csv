@@ -1,0 +1,7 @@
+period,metric,n,mean,median
+PRE_NOV_15,mae_pct,60,0.3474,0.0888
+PRE_NOV_15,mae_r,60,0.9061,0.4081
+PRE_NOV_15,risk_pct,60,0.6574,0.3898
+POST_NOV_15,mae_pct,33,1.519,1.4377
+POST_NOV_15,mae_r,33,1.3049,1.0599
+POST_NOV_15,risk_pct,33,1.246,1.242

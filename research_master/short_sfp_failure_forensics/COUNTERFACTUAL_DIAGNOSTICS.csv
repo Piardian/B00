@@ -1,0 +1,5 @@
+scenario,period,avg_r,notes
+ACTUAL_NET_R,PRE_NOV_15,0.6056,Realized net R
+ACTUAL_NET_R,POST_NOV_15,-0.1660,Realized net R
+MFE_DIAGNOSTIC_CEILING,PRE_NOV_15,3.273,Non-executable hindsight MFE
+MFE_DIAGNOSTIC_CEILING,POST_NOV_15,1.349,Non-executable hindsight MFE

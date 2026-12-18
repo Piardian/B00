@@ -107,16 +107,41 @@ SFP_MAX_SWEEP_BARS = 3         # Sweep'ten sonra kapanisin seviye icine donmesi 
 SFP_MIN_WICK_RATIO = 0.45      # Mumun fitil / toplam aralik orani (min red teyidi: %45 - Pin-bar / Hammer teyidi)
 SFP_SL_BUFFER_ATR = 0.15       # Stop Loss'a eklenecek ATR carpan tamponu (varsayilan)
 SFP_RR_TARGET_1 = 1.0          # TP1 Risk / Kazanc Orani (1.0R: %50 Kâr Al + BE)
-SFP_RR_TARGET_2 = 3.0          # TP2 Yedek R:R (15m aktif likidite havuzu yoksa fallback)
+SFP_RR_TARGET_2 = 2.5          # TP2 Yedek R:R (15m aktif likidite havuzu yoksa fallback)
 SFP_MIN_RR_TARGET_1 = 1.0      # Zorunlu Minimum TP1 RR Eşiği
 SFP_MIN_RR_TARGET_2 = 2.0      # Zorunlu Minimum TP2 RR Eşiği
-SFP_MAX_RR_TARGET_2 = 5.0      # 15m Likidite Havuzu Maksimum TP2 RR Eşiği (CLT standardi)
+SFP_MAX_RR_TARGET_2 = 4.0      # 15m Likidite Havuzu Maksimum TP2 RR Eşiği (CLT standardi)
 TP1_CLOSE_RATIO = 0.50         # TP1 (1.0R) seviyesinde kapatilan pozisyon orani (%50)
 TP2_CLOSE_RATIO = 0.30         # TP2 (15m Likidite Havuzu) kismi kar orani (%30 -> kalan %20 Runner)
 TP2_RUNNER_RATIO = 0.20        # TP2 sonrasi Trailing Stop ile surulen Runner orani (%20)
 TRAILING_LOCK_BUFFER_R = 0.75  # Havuz (TP2) sonrasi tepe-R (MFE) altindaki maksimum kar koruma tamponu
 TRAILING_MIN_LOCK_R = 1.0      # Havuz (TP2) ulasildiginda kilitlenecek asgari R (+1.0R)
 TRAILING_MIN_STEP_R = 0.20     # Canli Binance SL guncellemesi icin asgari R iyilesme adimi
+MID_PROFIT_LOCK_TRIGGER_R = 2.0  # TP2 oncesi ara kar kilidi tetik esigi (+2.0R MFE)
+MID_PROFIT_LOCK_SL_R = 0.75      # +2.0R ulasildiginda SL'nin tasinacagi guvenli R seviyesi (+0.75R)
+
+# Piyasa Rejim Filtresi (Kripto - BTC 4H Kapanmis Mum Bazli)
+ENABLE_MARKET_REGIME_FILTER = True
+REGIME_ANCHOR_SYMBOL = "BTC/USD"
+REGIME_EXTREME_ATR_PCT = 2.40  # >= %2.40 asiri volatilite sokunda yeni kripto girislerini duraklat
+REGIME_CHOP_ATR_PCT = 1.50     # >= %1.50 volatilite + dusuk verimlilik durumunda testere korumasi
+REGIME_CHOP_MIN_ER = 0.35      # 12 x 4H Kaufman Trend Verimliligi minimum esigi (1. hafta = %52.3)
+
+# --- KRIPTO KALITE, HAVUZ VE SEANS KALKANLARI (1 YILLIK WALK-FORWARD DOGRULAMALI) ---
+CRYPTO_WEEKEND_ONLY = os.getenv("CRYPTO_WEEKEND_ONLY", "true").lower() == "true"
+CRYPTO_WEEKEND_24H = os.getenv("CRYPTO_WEEKEND_24H", "true").lower() == "true"
+CRYPTO_EXCLUDED_HOURS_UTC = tuple(
+    int(x) for x in os.getenv("CRYPTO_EXCLUDED_HOURS_UTC", "7,14").split(",") if x.strip()
+)
+CRYPTO_REQUIRE_PRO_TREND = os.getenv("CRYPTO_REQUIRE_PRO_TREND", "false").lower() == "true"
+CRYPTO_BLOCK_OPPOSING_BTC_4H = os.getenv("CRYPTO_BLOCK_OPPOSING_BTC_4H", "true").lower() == "true"
+CRYPTO_ALLOWED_POOLS = ["PDH", "PDL", "ASIAN_HIGH"]  # ASIAN_LOW ve lokal 15m SWING havuzlari haric
+
+# Shadow-only breadth/concentration hypothesis. These values do not change live entry policy.
+SHADOW_BREADTH_MOVE_THRESHOLD_PCT = 0.20
+SHADOW_BREADTH_MIN_ASSETS = 10
+SHADOW_BREADTH_MIN_CONSENSUS = 0.60
+SHADOW_MAX_SAME_DIRECTION = 2
 
 # --- ENTRY & İCRAAT PARAMETRELERİ (MODEL A: %50 CE SNIPER + iFVG + BREAKER) ---
 ENTRY_MODEL = os.getenv("ENTRY_MODEL", "CLOSE")  # "MIDPOINT" (%50 Consequent Encroachment) veya "CLOSE" (Market Kapanışı)
@@ -149,13 +174,13 @@ BINANCE_DEFAULT_LEVERAGE = int(os.getenv("BINANCE_DEFAULT_LEVERAGE", "5"))
 BINANCE_MAX_LEVERAGE = int(os.getenv("BINANCE_MAX_LEVERAGE", "35"))
 BINANCE_RISK_PER_TRADE_USD = float(os.getenv("BINANCE_RISK_PER_TRADE_USD", "5.0"))
 BINANCE_MAX_RISK_USD = float(os.getenv("BINANCE_MAX_RISK_USD", "5.0"))  # Kesin SL tavanı: komisyon+kayma dahil asla $5 üzeri olmaz
-BINANCE_RISK_PERCENT = float(os.getenv("BINANCE_RISK_PERCENT", "5.0"))  # Sabit %5 Risk (100$ bakiye icin 5$)
-BINANCE_USE_PERCENT_RISK = os.getenv("BINANCE_USE_PERCENT_RISK", "true").lower() == "true"
+BINANCE_RISK_PERCENT = float(os.getenv("BINANCE_RISK_PERCENT", "5.0"))  # Yalnızca BINANCE_USE_PERCENT_RISK=true iken aktif
+BINANCE_USE_PERCENT_RISK = os.getenv("BINANCE_USE_PERCENT_RISK", "false").lower() == "true"  # Kullanıcı kuralı: sabit $5.0 risk (%5 devre dışı)
 # --- KRİPTO KORELASYON & SEPET RİSKİ KALKANI ---
-# Altcoinlerin BTC ile yüksek korelasyonu nedeniyle aynı anda 5-6 coinin birden stop olmasını engeller
-MAX_ACTIVE_CRYPTO_TRADES = int(os.getenv("MAX_ACTIVE_CRYPTO_TRADES", "3"))        # Stopu henüz BE'ye çekilmemiş maks. aktif riskli işlem
-MAX_CRYPTO_SAME_DIRECTION = int(os.getenv("MAX_CRYPTO_SAME_DIRECTION", "3"))      # Aynı yönde (örn. 2 SHORT veya 2 LONG) maks. işlem
-MAX_TOTAL_CRYPTO_TRADES = int(os.getenv("MAX_TOTAL_CRYPTO_TRADES", "5"))          # BE'dekiler dahil portföydeki mutlak azami kripto sayısı
+# Altcoinlerin BTC ile yüksek korelasyonu nedeniyle aynı anda çok sayıda coinin stop olmasını engeller ($90-100 cüzdanda 4/4/6 optimal)
+MAX_ACTIVE_CRYPTO_TRADES = int(os.getenv("MAX_ACTIVE_CRYPTO_TRADES", "4"))        # Stopu henüz BE'ye çekilmemiş maks. aktif riskli işlem
+MAX_CRYPTO_SAME_DIRECTION = int(os.getenv("MAX_CRYPTO_SAME_DIRECTION", "4"))      # Aynı yönde (örn. 4 SHORT veya 4 LONG) maks. işlem
+MAX_TOTAL_CRYPTO_TRADES = int(os.getenv("MAX_TOTAL_CRYPTO_TRADES", "6"))          # BE'dekiler dahil portföydeki mutlak azami kripto sayısı
 
 
 
@@ -191,7 +216,10 @@ CRYPTO_SYMBOLS = [
     "BTC", "ETH", "SOL", "LTC", "AVAX", "NEAR", "APT", "SEI", "ARB", "OP",
     "XRP", "ADA", "DASH", "BCH", "LINK", "DOT", "FET", "RENDER", "TAO",
     "VIRTUAL", "WLD", "ARKM", "IO", "UNI", "AAVE", "PENDLE", "INJ", "CHZ",
-    "RVN", "GALA", "SAND", "DOGE", "PEPE", "SHIB", "WIF", "BONK", "FLOKI", "PENGU", "SUI"
+    "RVN", "GALA", "SAND", "DOGE", "PEPE", "SHIB", "WIF", "BONK", "FLOKI", "PENGU", "SUI",
+    "BNB", "ZEC", "HYPE", "ENA", "FIL", "XMR", "ONDO", "TRX", "XLM", "HBAR",
+    "ZRO", "CRV", "ICP", "PUMP", "TRUMP", "ASTER", "WLFI", "JUP", "STRK",
+    "TIA", "ATOM", "LDO", "PYTH", "POL", "ORDI",
 ]
 
 CRYPTO_SYMBOL_SET = frozenset(CRYPTO_SYMBOLS)
@@ -215,11 +243,10 @@ def is_crypto(symbol: str) -> bool:
 
 def is_session_active_for_scan(symbol: str, dt_utc: Optional[datetime] = None) -> bool:
     """
-    Model 2 Seans Mimarisi (London Judas):
-    - Hafta İçi (Pazartesi - Cuma): Yalnızca Forex ve Endeksler taranır, SADECE Londra Seansı (07:00 - 11:00 UTC).
-      Kriptolar hafta içi taranmaz.
-    - Hafta Sonu (Cumartesi / Pazar): Yalnızca Kripto Pariteleri taranır (07:00 - 11:00 UTC ve 13:00 - 17:00 UTC seans pencereleri).
-      Forex ve hisse piyasaları hafta sonu taranmaz.
+    Model 2 Seans Mimarisi (London Judas + Kripto Hafta Sonu 24s Kalkanı):
+    - Kripto: Varsayilan olarak yalnizca Hafta Sonu (Cmt/Pzr) 24 saat taranir ve
+      07:xx / 14:xx UTC acilis sok saatleri haric tutulur.
+    - Forex / Endeks: Hafta Ici (Pzt-Cum) 07-11 ve 13-17 UTC seanslarinda taranir.
     """
     if dt_utc is None:
         dt_utc = datetime.now(timezone.utc)
@@ -228,17 +255,19 @@ def is_session_active_for_scan(symbol: str, dt_utc: Optional[datetime] = None) -
     hour = dt_utc.hour
     crypto = is_crypto(symbol)
 
-    # 1. Hafta Sonu (Cumartesi & Pazar)
-    if weekday in [5, 6]:
-        if not crypto:
+    if crypto:
+        if CRYPTO_WEEKEND_ONLY and weekday not in (5, 6):
             return False
-        # Hafta sonu kripto seans saatleri: 07-11 UTC ve 13-17 UTC
+        if hour in CRYPTO_EXCLUDED_HOURS_UTC:
+            return False
+        if weekday in (5, 6) and CRYPTO_WEEKEND_24H:
+            return True
         return (7 <= hour <= 11) or (13 <= hour <= 17)
 
-    # 2. Hafta İçi (Pazartesi - Cuma)
-    else:
-        # Hem Forex/Emtia hem Kripto için yüksek hacimli seans pencereleri: Londra (07:00 - 11:00 UTC) ve New York (13:00 - 17:00 UTC)
-        return (7 <= hour <= 11) or (13 <= hour <= 17)
+    # Geleneksel piyasalar hafta sonu taranmaz
+    if weekday in (5, 6):
+        return False
+    return (7 <= hour <= 11) or (13 <= hour <= 17)
 
 def is_market_open(symbol: str, dt_utc: Optional[datetime] = None) -> bool:
     """

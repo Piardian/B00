@@ -1,0 +1,4 @@
+atr_tol,stop_tol,n_pairs,mean_mae_pct_diff,mean_net_r_diff
+0.25,0.25,2,0.1929,0.21
+0.5,0.5,3,0.514,-0.412
+1.0,1.0,7,0.5751,-1.5676

@@ -1,0 +1,15 @@
+{
+  "supported_mechanisms": [
+    "ADVERSE_MARKET_MOVEMENT_SUPPORTED",
+    "STOP_PLACEMENT_CHANGE_SUPPORTED",
+    "VOLATILITY_EFFECT_SUPPORTED",
+    "ENTRY_TIMING_FAILURE_SUPPORTED"
+  ],
+  "included_trades": 93,
+  "missing_trades": 21,
+  "included_mean_net_r": 0.3803,
+  "missing_mean_net_r": -0.0133,
+  "early_mae_pct_bar1": {"pre": 0.0714, "post": 0.1301},
+  "early_mae_pct_bar5": {"pre": 0.1110, "post": 0.2478},
+  "full_mae_pct_mean": {"pre": 0.3474, "post": 1.5190}
+}
